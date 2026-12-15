@@ -25,15 +25,14 @@ inspired by [partools](https://github.com/matloff/partools) by Norm
 Matloff and [distributedR](https://github.com/vertica/DistributedR) by
 the Vertica Analytics team.
 
-This branch of multidplyr is built on
-[mizu](https://github.com/shikokuchuo/mizu) and
-[mori](https://cran.r-project.org/package=mori): the workers form a
-single work-stealing process pool and the data lives in shared memory.
-`partition()` performs no data copies in the host session — the data is
-shared once and sliced in parallel on the workers — verb results return
-as zero-copy views for ungrouped data with plain columns, and cross with
-a single serialisation (no deep copy) otherwise. Load is balanced
-dynamically, so a slow shard no longer holds back the others.
+multidplyr is built on [mizu](https://shikokuchuo.net/mizu/) and
+[mori](https://mori.r-lib.org/): the workers form a single work-stealing
+process pool and the data lives in shared memory. `partition()` performs
+no data copies in the host session — the data is shared once and sliced
+in parallel on the workers — verb results return as zero-copy views for
+ungrouped data with plain columns, and cross with a single serialisation
+(no deep copy) otherwise. Load is balanced dynamically, so a slow shard
+no longer holds back the others.
 
 Due to the overhead associated with communicating between the nodes, you
 won’t see much performance improvement with simple operations on less
@@ -56,12 +55,6 @@ And the development version from [GitHub](https://github.com/) with:
 ``` r
 # install.packages("pak")
 pak::pak("tidyverse/multidplyr")
-```
-
-The mizu-based branch additionally needs mizu, which is not yet on CRAN:
-
-``` r
-pak::pak("shikokuchuo/mizu")
 ```
 
 multidplyr runs on 64-bit Linux (kernel \>= 5.3), macOS, and Windows.

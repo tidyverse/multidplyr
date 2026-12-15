@@ -15,7 +15,7 @@ A `multidplyr_cluster` object.
 }
 \description{
 A cluster is a pool of worker R processes managed by
-[mizu](https://github.com/shikokuchuo/mizu). Work is submitted to the pool
+\href{https://shikokuchuo.net/mizu/}{mizu}. Work is submitted to the pool
 as a whole and stolen by idle workers, so there is no way (or need) to
 address individual workers. Workers are torn down when the cluster is
 garbage collected.

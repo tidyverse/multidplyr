@@ -1,13 +1,13 @@
 # multidplyr (development version)
 
 * multidplyr has been rewritten on top of
-  [mizu](https://github.com/shikokuchuo/mizu) (a work-stealing pool of R
-  processes over shared memory) and [mori](https://cran.r-project.org/package=mori)
+  [mizu](https://shikokuchuo.net/mizu/) (a work-stealing pool of R
+  processes over shared memory) and [mori](https://mori.r-lib.org/)
   (zero-copy sharing of R objects). `partition()` no longer copies data in
   the host session: the data is shared once and sliced in parallel on the
   workers. Verb results return as zero-copy views for ungrouped data with
   plain columns, and cross with a single serialization (no deep copy)
-  otherwise. This branch cannot be submitted to CRAN until mizu is on CRAN.
+  otherwise.
 
 * Breaking changes:
 

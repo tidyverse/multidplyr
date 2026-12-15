@@ -1,7 +1,7 @@
 #' Create a new cluster with sensible defaults.
 #'
 #' A cluster is a pool of worker R processes managed by
-#' [mizu](https://github.com/shikokuchuo/mizu). Work is submitted to the pool
+#' \href{https://shikokuchuo.net/mizu/}{mizu}. Work is submitted to the pool
 #' as a whole and stolen by idle workers, so there is no way (or need) to
 #' address individual workers. Workers are torn down when the cluster is
 #' garbage collected.
@@ -42,7 +42,7 @@ length.multidplyr_cluster <- function(x) {
 
 #' @export
 print.multidplyr_cluster <- function(x, ...) {
-  status <- mizu::mizu_pool_status(x$pool)
+  status <- mizu::mizu_pool_info(x$pool)
   state_abbr <- ifelse(status$workers == "live", cli::col_green("."), "F")
 
   cat_line(x$n, " session cluster [", paste(state_abbr, collapse = ""), "]")
