@@ -50,25 +50,25 @@ cl <- default_cluster()
 # Run code on each cluster and retrieve results
 cluster_call(cl, Sys.getpid())
 #> [[1]]
-#> [1] 7643
+#> [1] 7504
 #> 
 #> [[2]]
-#> [1] 7652
+#> [1] 7513
 #> 
 cluster_call(cl, runif(1))
 #> [[1]]
-#> [1] 0.6863466
+#> [1] 0.3570102
 #> 
 #> [[2]]
-#> [1] 0.9655598
+#> [1] 0.8165375
 #> 
 
 # use ptype to simplify
 cluster_call(cl, runif(1), simplify = TRUE)
-#> [1] 0.3494536 0.9017765
+#> [1] 0.3277904 0.4676999
 
 # use cluster_send() to ignore results
 cluster_send(cl, x <- runif(1))
 cluster_call(cl, x, simplify = TRUE)
-#> [1] 0.4209335 0.3051460
+#> [1] 0.3000534 0.8904916
 ```

@@ -57,10 +57,10 @@ cl <- default_cluster()
 cluster_assign(cl, a = runif(1))
 cluster_call(cl, a)
 #> [[1]]
-#> [1] 0.007399441
+#> [1] 0.08075014
 #> 
 #> [[2]]
-#> [1] 0.007399441
+#> [1] 0.08075014
 #> 
 
 # Assign different values on each cluster
@@ -88,17 +88,17 @@ cluster_call(cl, c)
 # worker, use `cluster_call()` directly:
 cluster_call(cl, d <- runif(1))
 #> [[1]]
-#> [1] 0.6651081
+#> [1] 0.7761052
 #> 
 #> [[2]]
-#> [1] 0.1691178
+#> [1] 0.06222814
 #> 
 cluster_call(cl, d)
 #> [[1]]
-#> [1] 0.6651081
+#> [1] 0.7761052
 #> 
 #> [[2]]
-#> [1] 0.1691178
+#> [1] 0.06222814
 #> 
 
 # cluster_copy() is a useful shortcut

@@ -25,12 +25,14 @@ You can install the released version of multidplyr from
 [CRAN](https://CRAN.R-project.org) with:
 
 ``` r
+
 install.packages("multidplyr")
 ```
 
 And the development version from [GitHub](https://github.com/) with:
 
 ``` r
+
 # install.packages("pak")
 pak::pak("tidyverse/multidplyr")
 ```
@@ -42,6 +44,7 @@ workers. Each one of these workers is a separate R process, and the
 operating system will spread their execution across multiple cores:
 
 ``` r
+
 library(multidplyr)
 
 cluster <- new_cluster(4)
@@ -60,6 +63,7 @@ There are two primary ways to use multidplyr. The first, and most
 efficient, way is to read different files on each worker:
 
 ``` r
+
 # Create a filename vector containing different values on each worker
 cluster_assign_each(cluster, filename = c("a.csv", "b.csv", "c.csv", "d.csv"))
 
@@ -79,6 +83,7 @@ it’s a good idea to call `group_by()` to ensure that all of the
 observations belonging to a group end up on the same worker.
 
 ``` r
+
 library(nycflights13)
 
 flight_dest <- flights %>% group_by(dest) %>% partition(cluster)
@@ -107,6 +112,7 @@ will be spread across multiple cores. Once you’ve finished computation,
 use `collect()` to bring the data back to the host session:
 
 ``` r
+
 flight_dest %>% 
   summarise(delay = mean(dep_delay, na.rm = TRUE), n = n()) %>% 
   collect()

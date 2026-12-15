@@ -9,6 +9,7 @@ This vignette will show you the basics of multidplyr using the
 [nycflights13](https://CRAN.R-project.org/package=nycflights13) dataset.
 
 ``` r
+
 library(multidplyr)
 library(dplyr, warn.conflicts = FALSE)
 library(nycflights13)
@@ -25,6 +26,7 @@ total number of cores on your computer, which you can detect with
 your computer for other tasks while your computation is running).
 
 ``` r
+
 cluster <- new_cluster(2)
 cluster
 #> 2 session cluster [..]
@@ -57,6 +59,7 @@ This dataset contains information for about ~300,000 flights departing
 New York City in 2013. We group it by destination, then partition it:
 
 ``` r
+
 flights1 <- flights %>% group_by(dest) %>% partition(cluster)
 flights1
 #> Source: party_df [336,776 x 19]
@@ -95,6 +98,7 @@ To show how that might work, I’ll first split flights up by month and
 save as csv files:
 
 ``` r
+
 path <- tempfile()
 dir.create(path)
 
@@ -107,6 +111,7 @@ Now we find all the files in the directory, and divide them up so that
 each worker gets (approximately) the same number of pieces:
 
 ``` r
+
 files <- dir(path, full.names = TRUE)
 cluster_assign_partition(cluster, files = files)
 ```
@@ -116,6 +121,7 @@ Then we read in the files on each worker and use
 to create a partitioned dataframe:
 
 ``` r
+
 cluster_send(cluster, flights2 <- vroom::vroom(files))
 
 flights2 <- party_df(cluster, "flights2")
@@ -145,6 +151,7 @@ usual dplyr verbs. To bring the data back to the interactive process,
 use [`collect()`](https://dplyr.tidyverse.org/reference/compute.html):
 
 ``` r
+
 flights1 %>% 
   summarise(dep_delay = mean(dep_delay, na.rm = TRUE)) %>% 
   collect()
@@ -168,25 +175,26 @@ For this size of data and a simple transformation, using a local cluster
 actually makes performance much worse!
 
 ``` r
+
 by_dest <- flights %>% group_by(dest)
 
 # Local computation
 system.time(by_dest %>% summarise(mean(dep_delay, na.rm = TRUE)))
 #>    user  system elapsed 
-#>    0.01    0.00    0.01
+#>   0.008   0.000   0.008
 
 # Remote: partitioning
 system.time(flights2 <- flights %>% partition(cluster))
 #>    user  system elapsed 
-#>   0.384   0.006   0.564
+#>   0.257   0.006   0.373
 # Remote: computation
 system.time(flights3 <- flights2 %>% summarise(mean(dep_delay, na.rm = TRUE)))
 #>    user  system elapsed 
-#>   0.006   0.003   0.038
+#>   0.007   0.000   0.027
 # Remote: retrieve results
 system.time(flights3 %>% collect())
 #>    user  system elapsed 
-#>   0.007   0.000   0.049
+#>   0.005   0.000   0.035
 ```
 
 That’s because of the overhead associated with sending the data to each
@@ -202,6 +210,7 @@ We’ll start by selecting a subset of flights that have at least 50
 occurrences, and we’ll compute the day of the year from the date:
 
 ``` r
+
 daily_flights <- flights %>%
   count(dest) %>%
   filter(n >= 365)
@@ -219,6 +228,7 @@ That leaves us with ~332,000 observations. Let’s partition this smaller
 dataset:
 
 ``` r
+
 by_dest <- common_dest %>% partition(cluster)
 by_dest
 #> Source: party_df [332,942 x 20]
@@ -248,25 +258,27 @@ Note that we need to use
 to load the mgcv package on every node. That takes around 3s:
 
 ``` r
+
 cluster_library(cluster, "mgcv")
 system.time({
   models <- by_dest %>% 
     do(mod = gam(dep_delay ~ s(yday) + s(dep_time), data = .))
 })
 #>    user  system elapsed 
-#>   0.010   0.000   3.409
+#>   0.008   0.000   6.138
 ```
 
 Compared with around 5s doing it locally:
 
 ``` r
+
 system.time({
   models <- common_dest %>% 
     group_by(dest) %>% 
     do(mod = gam(dep_delay ~ s(yday) + s(dep_time), data = .))
 })
 #>    user  system elapsed 
-#>   4.432   7.297   3.042
+#>   7.278   0.037   1.925
 ```
 
 The cost of transmitting messages to the nodes is roughly constant, so
