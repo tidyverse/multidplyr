@@ -25,9 +25,9 @@ that iteratively assigns each group to the shard that currently has the
 fewest rows.
 }
 \details{
-The data is shared with the workers once (zero copy, via
-[mori::share()]) and sliced into shards in parallel on the workers, so
-`partition()` performs no data copies in the host session.
+The data is copied once into shared memory (via [mori::share()]) and
+sliced into shards in parallel on the workers, so it is never copied per
+worker. The shared copy is released once the shards have been created.
 }
 \examples{
 library(dplyr)
