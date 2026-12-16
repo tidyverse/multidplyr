@@ -89,7 +89,7 @@ cluster_map_eval <- function(x, f, args, bindings, packages) {
 
 shard_call <- function(.data, .verb, dots, ...) {
   cl <- .data$cluster
-  map <- mizu_map_muffled(
+  map <- pool_map(
     cl$pool,
     .x = seq_along(.data$shards),
     .f = shard_eval,
@@ -122,7 +122,7 @@ shard_call_dual <- function(.verb, .x, .y, dots, ...) {
     ys <- .y
   }
 
-  map <- mizu_map_muffled(
+  map <- pool_map(
     cl$pool,
     .x = seq_along(.x$shards),
     .f = shard_eval_dual,
@@ -139,13 +139,21 @@ shard_call_dual <- function(.verb, .x, .y, dots, ...) {
   new_party_df(cl, lapply(res, `[[`, "data"), groups = res[[1]]$groups)
 }
 
-# Quosures captured under `load_all()`/testthat chain to the multidplyr
-# namespace, which makes R_Serialize warn "may not be available when loading"
-# at stage time. Real users' quosures chain to the global environment and
-# never trigger it.
-mizu_map_muffled <- function(...) {
+pool_map <- function(pool, ...) {
+  workers <- mizu::mizu_pool_info(pool)$workers
+  if (!any(workers %in% c("live", "claiming"))) {
+    cli::cli_abort(c(
+      "Cluster has no live workers.",
+      i = "Create a new cluster with {.fn new_cluster}."
+    ))
+  }
+
+  # Quosures captured under `load_all()`/testthat chain to the multidplyr
+  # namespace, which makes R_Serialize warn "may not be available when loading"
+  # at stage time. Real users' quosures chain to the global environment and
+  # never trigger it.
   withCallingHandlers(
-    mizu::mizu_map(...),
+    mizu::mizu_map(pool, ...),
     warning = function(w) {
       if (
         grepl(
@@ -163,10 +171,13 @@ mizu_map_muffled <- function(...) {
 collect_map <- function(map) {
   tryCatch(
     mizu::mizu_collect(map),
-    mizu_error_worker_died = function(e) {
-      cli::cli_abort("Worker died while computing shards.", parent = e)
-    },
     error = function(e) {
+      if (inherits(e, "mizu_error_worker_died")) {
+        cli::cli_abort("Worker died while computing shards.", parent = e)
+      }
+      if (inherits(e, "mizu_error")) {
+        cli::cli_abort("Cluster failed while computing shards.", parent = e)
+      }
       idx <- e$mizu_map_index
       if (is.null(idx)) {
         cli::cli_abort("Remote computation failed.", parent = e)

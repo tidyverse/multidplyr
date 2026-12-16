@@ -24,7 +24,7 @@
 #' }
 cluster_map <- function(cluster, .x, .f, ...) {
   stopifnot(is_cluster(cluster))
-  map <- mizu_map_muffled(
+  map <- pool_map(
     cluster$pool,
     .x = .x,
     .f = cluster_map_eval,

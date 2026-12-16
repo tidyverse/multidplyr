@@ -46,7 +46,7 @@ partition <- function(data, cluster, n_shards = NULL) {
   # Share once, then slice in parallel on the workers. `shared` must stay
   # alive in this frame until the workers have mapped it.
   shared <- mori::share(dplyr::ungroup(data))
-  map <- mizu_map_muffled(
+  map <- pool_map(
     cluster$pool,
     .x = seq_along(rows),
     .f = shard_slice,
