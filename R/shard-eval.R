@@ -13,18 +13,26 @@
 # the parent chain. The call is cut to its head because shard_eval() inlines
 # the shard into it.
 
-worker_try <- function(.x, .fn, ...) {
-  tryCatch(list(value = .fn(.x, ...)), error = function(cnd) {
-    compact <- function(cnd) {
-      cnd$call <- if (rlang::is_call_simple(cnd$call)) cnd$call[1]
-      cnd$trace <- NULL
-      if (inherits(cnd$parent, "condition")) {
-        cnd$parent <- compact(cnd$parent)
+worker_try <- function(.x, .fn, .packages, ...) {
+  tryCatch(
+    {
+      for (pkg in .packages) {
+        suppressPackageStartupMessages(library(pkg, character.only = TRUE))
       }
-      cnd
+      list(value = .fn(.x, ...))
+    },
+    error = function(cnd) {
+      compact <- function(cnd) {
+        cnd$call <- if (rlang::is_call_simple(cnd$call)) cnd$call[1]
+        cnd$trace <- NULL
+        if (inherits(cnd$parent, "condition")) {
+          cnd$parent <- compact(cnd$parent)
+        }
+        cnd
+      }
+      structure(list(error = compact(cnd)), class = "multidplyr_worker_error")
     }
-    structure(list(error = compact(cnd)), class = "multidplyr_worker_error")
-  })
+  )
 }
 
 shard_slice <- function(i, data, rows) {
@@ -54,12 +62,8 @@ shard_eval <- function(
   verb,
   quos,
   args,
-  bindings,
-  packages
+  bindings
 ) {
-  for (pkg in packages) {
-    suppressPackageStartupMessages(library(pkg, character.only = TRUE))
-  }
   rlang::local_bindings(!!!bindings, .env = globalenv())
 
   shard <- shards[[i]]
@@ -104,12 +108,8 @@ shard_eval_dual <- function(
   rowwise,
   verb,
   args,
-  bindings,
-  packages
+  bindings
 ) {
-  for (pkg in packages) {
-    suppressPackageStartupMessages(library(pkg, character.only = TRUE))
-  }
   rlang::local_bindings(!!!bindings, .env = globalenv())
 
   x <- xs[[i]]
@@ -127,10 +127,7 @@ shard_eval_dual <- function(
   )
 }
 
-cluster_map_eval <- function(x, f, args, bindings, packages) {
-  for (pkg in packages) {
-    suppressPackageStartupMessages(library(pkg, character.only = TRUE))
-  }
+cluster_map_eval <- function(x, f, args, bindings) {
   rlang::local_bindings(!!!bindings, .env = globalenv())
 
   rlang::exec(f, x, !!!args)
@@ -141,7 +138,7 @@ cluster_map_eval <- function(x, f, args, bindings, packages) {
 shard_call <- function(.data, .verb, dots, ...) {
   cl <- .data$cluster
   map <- pool_map(
-    cl$pool,
+    cl,
     .x = seq_along(.data$shards),
     .f = shard_eval,
     shards = .data$shards,
@@ -150,8 +147,7 @@ shard_call <- function(.data, .verb, dots, ...) {
     verb = .verb,
     quos = dots,
     args = list(...),
-    bindings = cluster_bindings(cl),
-    packages = cluster_packages(cl)
+    bindings = cluster_bindings(cl)
   )
   res <- collect_map(map)
   new_party_df(
@@ -203,7 +199,7 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
   }
 
   map <- pool_map(
-    cl$pool,
+    cl,
     .x = seq_along(.x$shards),
     .f = shard_eval_dual,
     xs = .x$shards,
@@ -212,8 +208,7 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
     rowwise = .x$rowwise,
     verb = .verb,
     args = list(...),
-    bindings = cluster_bindings(cl),
-    packages = cluster_packages(cl)
+    bindings = cluster_bindings(cl)
   )
   shard_result(cl, collect_map(map))
 }
@@ -230,7 +225,8 @@ workers_alive <- function(pool) {
   mizu::mizu_pool_info(pool)$workers %in% c("live", "claiming")
 }
 
-pool_map <- function(pool, .x, .f, ...) {
+pool_map <- function(cluster, .x, .f, ...) {
+  pool <- cluster$pool
   if (!any(workers_alive(pool))) {
     cli::cli_abort(c(
       "Cluster has no live workers.",
@@ -243,7 +239,14 @@ pool_map <- function(pool, .x, .f, ...) {
   # at stage time. Real users' quosures chain to the global environment and
   # never trigger it.
   withCallingHandlers(
-    mizu::mizu_map(pool, .x = .x, .f = worker_try, .fn = .f, ...),
+    mizu::mizu_map(
+      pool,
+      .x = .x,
+      .f = worker_try,
+      .fn = .f,
+      .packages = cluster_packages(cluster),
+      ...
+    ),
     warning = function(w) {
       if (
         grepl(
@@ -258,7 +261,14 @@ pool_map <- function(pool, .x, .f, ...) {
   )
 }
 
-collect_map <- function(map) {
+collect_sliced <- function(map) {
+  collect_map(
+    map,
+    hint = "A column whose class comes from a package needs that package on the workers: see {.fn cluster_library}."
+  )
+}
+
+collect_map <- function(map, hint = NULL) {
   res <- tryCatch(
     mizu::mizu_collect(map),
     error = function(e) {
@@ -280,7 +290,7 @@ collect_map <- function(map) {
   if (any(failed)) {
     idx <- which(failed)[[1]]
     cli::cli_abort(
-      "Remote computation failed in shard {idx}.",
+      c("Remote computation failed in shard {idx}.", i = hint),
       parent = res[[idx]]$error
     )
   }

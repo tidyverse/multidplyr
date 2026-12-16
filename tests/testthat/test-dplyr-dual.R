@@ -214,3 +214,14 @@ test_that("joining party_dfs needs matching shard counts", {
 
   expect_snapshot(error = TRUE, inner_join(pf1, pf2, by = "x"))
 })
+
+test_that("union_all loads registered packages before slicing", {
+  skip_if_not_installed("lubridate")
+  cl <- new_cluster(1)
+  cluster_library(cl, "lubridate")
+  df <- tibble(g = 1:4, p = lubridate::period(1:4, "days"))
+  pf <- party_df(cl, list(group_by(df, g)))
+
+  out <- pf %>% union_all(df, copy = TRUE) %>% collect()
+  expect_equal(arrange(out, g), arrange(union_all(group_by(df, g), df), g))
+})

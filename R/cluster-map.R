@@ -25,13 +25,12 @@
 cluster_map <- function(cluster, .x, .f, ...) {
   stopifnot(is_cluster(cluster))
   map <- pool_map(
-    cluster$pool,
+    cluster,
     .x = .x,
     .f = cluster_map_eval,
     f = .f,
     args = list(...),
-    bindings = cluster_bindings(cluster),
-    packages = cluster_packages(cluster)
+    bindings = cluster_bindings(cluster)
   )
   collect_map(map)
 }

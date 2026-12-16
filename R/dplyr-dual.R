@@ -143,12 +143,12 @@ union_all_appended <- function(x, y_shards, ptype) {
   cast <- !matches_ptype(shards, ptype)
   if (any(cast)) {
     map <- pool_map(
-      x$cluster$pool,
+      x$cluster,
       .x = shards[cast],
       .f = shard_cast,
       ptype = ptype
     )
-    shards[cast] <- collect_map(map)
+    shards[cast] <- collect_sliced(map)
   }
   shards
 }
@@ -156,12 +156,12 @@ union_all_appended <- function(x, y_shards, ptype) {
 # Appending y's shards would split x's groups across shards, so each row of y
 # goes to the shard of x that holds its group
 union_all_routed <- function(x, y_shards, ptype) {
-  pool <- x$cluster$pool
+  cl <- x$cluster
   n <- length(x$shards)
   key_ptype <- ptype[x$groups]
 
-  map <- pool_map(pool, .x = x$shards, .f = shard_keys, ptype = key_ptype)
-  x_keys <- collect_map(map)
+  map <- pool_map(cl, .x = x$shards, .f = shard_keys, ptype = key_ptype)
+  x_keys <- collect_sliced(map)
   key_shard <- rep(seq_len(n), vapply(x_keys, nrow, integer(1)))
   x_keys <- vctrs::vec_rbind(!!!x_keys, .ptype = key_ptype)
 
@@ -182,7 +182,7 @@ union_all_routed <- function(x, y_shards, ptype) {
     y_rows <- vapply(y_shards, nrow, integer(1))
     y_shard <- rep(factor(seq_along(y_shards)), y_rows)
     map <- pool_map(
-      pool,
+      cl,
       .x = todo,
       .f = shard_append,
       xs = shards,
@@ -190,7 +190,7 @@ union_all_routed <- function(x, y_shards, ptype) {
       targets = unname(split(target, y_shard)),
       ptype = ptype
     )
-    shards[todo] <- collect_map(map)
+    shards[todo] <- collect_sliced(map)
   }
   shards
 }

@@ -47,7 +47,7 @@ test_that("a worker death is reported as such and a dead cluster errors", {
 test_that("cluster failures are not reported as remote", {
   cl <- default_cluster()
 
-  map <- pool_map(cl$pool, .x = 1, .f = identity)
+  map <- pool_map(cl, .x = 1, .f = identity)
   mizu::mizu_cancel(map)
 
   err <- expect_error(collect_map(map), "Cluster failed while computing shards")

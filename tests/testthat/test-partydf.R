@@ -192,6 +192,23 @@ test_that("results leave no list elements in shared memory", {
   expect_equal(collect(joined), df)
 })
 
+test_that("partition loads registered packages before slicing", {
+  skip_if_not_installed("lubridate")
+  cl <- new_cluster(1)
+  cluster_library(cl, "lubridate")
+  df <- tibble(g = 1:4, p = lubridate::period(1:4, "days"))
+
+  expect_equal(collect(partition(df, cl, n_shards = 2)), df)
+})
+
+test_that("partition points to cluster_library() when slicing fails", {
+  cl <- default_cluster()
+  df <- data.frame(g = 1:2)
+  df$x <- structure(list(1, 2), class = "multidplyr_unknown")
+
+  expect_snapshot(partition(df, cl, n_shards = 1), error = TRUE)
+})
+
 test_that("collect restores grouping and rowwise metadata", {
   cl <- default_cluster()
 

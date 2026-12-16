@@ -30,6 +30,10 @@ sliced into shards in parallel on the workers, so it is never copied per
 worker. The shared copy is released once the shards have been created,
 unless the data has list-columns: their elements stay in shared memory for
 as long as a \code{party_df} refers to them.
+
+Because the workers do the slicing, a column whose class comes from a
+package (e.g. an sf geometry or a lubridate period) needs that package on
+the workers: register it with \code{\link[=cluster_library]{cluster_library()}} before partitioning.
 }
 \examples{
 library(dplyr)
