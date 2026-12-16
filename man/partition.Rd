@@ -27,7 +27,9 @@ fewest rows.
 \details{
 The data is copied once into shared memory (via \code{\link[mori:share]{mori::share()}}) and
 sliced into shards in parallel on the workers, so it is never copied per
-worker. The shared copy is released once the shards have been created.
+worker. The shared copy is released once the shards have been created,
+unless the data has list-columns: their elements stay in shared memory for
+as long as a \code{party_df} refers to them.
 }
 \examples{
 library(dplyr)

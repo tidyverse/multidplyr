@@ -160,6 +160,38 @@ test_that("head and print keep the columns when every shard is empty", {
   expect_equal(head(grouped), group_by(df[0, ], g))
 })
 
+test_that("results leave no list elements in shared memory", {
+  cl <- default_cluster()
+  any_shared <- function(x) {
+    mori::is_shared(x) || (is.list(x) && any(vapply(x, any_shared, logical(1))))
+  }
+  df <- tibble(
+    g = 1:8,
+    l = lapply(1:8, function(i) c(i, 0.5)),
+    d = tibble(m = as.list(letters[1:8]))
+  )
+  pf <- partition(df, cl, n_shards = 2)
+  expect_true(any_shared(pf$shards))
+
+  expect_false(any_shared(collect(pf)))
+  expect_equal(collect(pf), df)
+  expect_false(any_shared(as.data.frame(pf)))
+  expect_false(any_shared(head(pf)))
+  expect_false(any_shared(pull(pf, l)))
+  expect_false(any_shared(pull(pf, d)))
+  expect_false(any_shared(collect(group_by(pf, g))))
+
+  wrapped <- pf %>% mutate(w = lapply(l, list))
+  expect_true(any_shared(wrapped$shards))
+  expect_false(any_shared(collect(wrapped)))
+
+  joined <- partition(tibble(g = 1:8), cl) %>%
+    left_join(df, by = "g", copy = TRUE)
+  expect_true(any_shared(joined$shards))
+  expect_false(any_shared(collect(joined)))
+  expect_equal(collect(joined), df)
+})
+
 test_that("collect restores grouping and rowwise metadata", {
   cl <- default_cluster()
 

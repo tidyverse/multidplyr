@@ -219,8 +219,8 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
 }
 
 host_call_dual <- function(.verb, .x, .y, ...) {
-  x <- collect(.x)
-  y <- if (is_party_df(.y)) collect(.y) else .y
+  x <- bind_shards(.x)
+  y <- if (is_party_df(.y)) bind_shards(.y) else .y
   out <- rlang::eval_bare(rlang::call2(.verb, x, y, ..., .ns = "dplyr"))
 
   partition(out, .x$cluster, n_shards = length(.x$shards))

@@ -7,7 +7,9 @@
 #'
 #' The data is copied once into shared memory (via [mori::share()]) and
 #' sliced into shards in parallel on the workers, so it is never copied per
-#' worker. The shared copy is released once the shards have been created.
+#' worker. The shared copy is released once the shards have been created,
+#' unless the data has list-columns: their elements stay in shared memory for
+#' as long as a `party_df` refers to them.
 #'
 #' @param data Dataset to partition, typically grouped. When grouped, all
 #'   observations in a group will be assigned to the same shard.
@@ -228,7 +230,7 @@ dim.multidplyr_party_df <- function(x) {
 #' @importFrom utils head
 #' @export
 head.multidplyr_party_df <- function(x, n = 6L, ...) {
-  regroup(head_rows(x, n), x)
+  regroup(unshare(head_rows(x, n)), x)
 }
 
 head_rows <- function(x, n) {
@@ -256,6 +258,25 @@ head_rows <- function(x, n) {
   }
 
   dplyr::bind_rows(ptype, pieces)
+}
+
+bind_shards <- function(x) {
+  regroup(dplyr::bind_rows(x$shards), x)
+}
+
+# Elements of list-columns can still be mori-shared, and `saveRDS()` would
+# write those by name only
+unshare <- function(x) {
+  if (!is.list(x)) {
+    return(x)
+  }
+  if (!is.data.frame(x)) {
+    return(duplicate(x))
+  }
+  out <- unclass(x)
+  out[] <- lapply(out, unshare)
+  oldClass(out) <- oldClass(x)
+  out
 }
 
 regroup <- function(data, x) {
@@ -297,20 +318,20 @@ print.multidplyr_party_df <- function(x, ..., n = NULL, width = NULL) {
 
 #' @export
 as.data.frame.multidplyr_party_df <- function(x, row.names, optional, ...) {
-  as.data.frame(dplyr::bind_rows(x$shards))
+  as.data.frame(unshare(dplyr::bind_rows(x$shards)))
 }
 
 #' @importFrom dplyr collect
 #' @export
 collect.multidplyr_party_df <- function(x, ...) {
-  regroup(dplyr::bind_rows(x$shards), x)
+  unshare(bind_shards(x))
 }
 
 #' @importFrom dplyr pull
 #' @export
 pull.multidplyr_party_df <- function(.data, var = -1, ...) {
   var <- tidyselect::vars_pull(tbl_vars(.data), {{ var }})
-  vctrs::vec_c(!!!lapply(.data$shards, `[[`, var))
+  unshare(vctrs::vec_c(!!!lapply(.data$shards, `[[`, var)))
 }
 
 #' @importFrom dplyr ungroup
