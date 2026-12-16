@@ -341,7 +341,7 @@ pull.multidplyr_party_df <- function(.data, var = -1, ...) {
 #' @importFrom dplyr ungroup
 #' @export
 ungroup.multidplyr_party_df <- function(x, ...) {
-  if (x$rowwise) {
+  if (x$rowwise || length(x$groups) == 0L) {
     check_dots_empty()
   }
   vars <- enquos(...)

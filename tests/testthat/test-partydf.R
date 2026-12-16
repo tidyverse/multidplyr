@@ -120,6 +120,7 @@ test_that("metadata is computed locally", {
   expect_equal(group_vars(pf2), "x")
   expect_equal(group_vars(ungroup(pf2)), character())
   expect_equal(group_vars(ungroup(pf %>% group_by(x, y), y)), "x")
+  expect_error(ungroup(pf, x), class = "rlib_error_dots_nonempty")
 })
 
 test_that("ungroup ignores columns that are not grouping variables", {

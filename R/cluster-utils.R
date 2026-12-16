@@ -66,6 +66,7 @@ cluster_rm <- function(cluster, names) {
 #' @rdname cluster_utils
 #' @export
 cluster_library <- function(cluster, packages) {
+  stopifnot(is_cluster(cluster))
   lapply(packages, library, character.only = TRUE)
 
   cluster$env$packages <- union(cluster$env$packages, packages)

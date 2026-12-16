@@ -17,6 +17,33 @@ test_that("cluster_copy copies values from an environment", {
   expect_equal(collect(pf %>% mutate(y = f(x)))$y, c(2, 4, 6, 8))
 })
 
+test_that("registered values can't shadow functions the engine uses", {
+  cl <- default_cluster()
+  shadow <- function(...) stop("shadowed")
+  engine <- c(
+    "list",
+    "names",
+    "match",
+    "length",
+    "vapply",
+    "unclass",
+    "inherits",
+    "is.na",
+    "is.data.frame"
+  )
+  cluster_assign(cl, !!!set_names(rep(list(shadow), length(engine)), engine))
+  on.exit(cluster_rm(cl, engine))
+
+  df <- tibble(g = c(1, 1, 2), x = 1:3)
+  pf <- partition(group_by(df, g), cl)
+  expect_equal(collect(pf %>% mutate(y = x + 1L))$y, 2:4)
+  expect_equal(
+    collect(pf %>% left_join(tibble(g = 1, z = 2), by = "g", copy = TRUE))$z,
+    c(2, 2, NA)
+  )
+  expect_equal(cluster_map(cl, 1:2, function(i) i + 1L), list(2L, 3L))
+})
+
 test_that("cluster_rm removes values again", {
   cl <- default_cluster()
   cluster_assign(cl, a = 1)
@@ -24,6 +51,10 @@ test_that("cluster_rm removes values again", {
 
   pf <- partition(tibble(x = 1), cl)
   expect_snapshot(pf %>% mutate(y = x + a), error = TRUE)
+})
+
+test_that("cluster_library checks its cluster", {
+  expect_error(cluster_library(NULL, "stats"), "is_cluster")
 })
 
 test_that("cluster_library makes package functions available in verbs", {

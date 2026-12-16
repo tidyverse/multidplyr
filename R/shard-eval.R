@@ -64,8 +64,6 @@ shard_eval <- function(
   args,
   bindings
 ) {
-  rlang::local_bindings(!!!bindings, .env = globalenv())
-
   shard <- shards[[i]]
   df <- shard
   if (rowwise) {
@@ -73,13 +71,11 @@ shard_eval <- function(
   } else if (length(groups)) {
     df <- dplyr::group_by(df, !!!rlang::syms(groups))
   }
-  out <- rlang::eval_bare(rlang::call2(
-    verb,
-    df,
-    !!!quos,
-    !!!args,
-    .ns = "dplyr"
-  ))
+  out <- rlang::with_bindings(
+    rlang::eval_bare(rlang::call2(verb, df, !!!quos, !!!args, .ns = "dplyr")),
+    !!!bindings,
+    .env = globalenv()
+  )
   data <- dplyr::ungroup(out)
   # Columns the verb passed through untouched are not sent back:
   # shard_restore() takes them from the host's own copy of the shard
@@ -110,8 +106,6 @@ shard_eval_dual <- function(
   args,
   bindings
 ) {
-  rlang::local_bindings(!!!bindings, .env = globalenv())
-
   x <- xs[[i]]
   if (rowwise) {
     x <- dplyr::rowwise(x, dplyr::all_of(groups))
@@ -119,7 +113,11 @@ shard_eval_dual <- function(
     x <- dplyr::group_by(x, !!!rlang::syms(groups))
   }
   y <- if (is.data.frame(ys)) ys else ys[[i]]
-  out <- rlang::eval_bare(rlang::call2(verb, x, y, !!!args, .ns = "dplyr"))
+  out <- rlang::with_bindings(
+    rlang::eval_bare(rlang::call2(verb, x, y, !!!args, .ns = "dplyr")),
+    !!!bindings,
+    .env = globalenv()
+  )
   list(
     data = dplyr::ungroup(out),
     groups = dplyr::group_vars(out),
@@ -128,9 +126,11 @@ shard_eval_dual <- function(
 }
 
 cluster_map_eval <- function(x, f, args, bindings) {
-  rlang::local_bindings(!!!bindings, .env = globalenv())
-
-  rlang::exec(f, x, !!!args)
+  rlang::with_bindings(
+    rlang::exec(f, x, !!!args),
+    !!!bindings,
+    .env = globalenv()
+  )
 }
 
 # Host-side engine ----------------------------------------------------------

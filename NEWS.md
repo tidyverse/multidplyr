@@ -25,7 +25,8 @@
     4 shards per worker so that load can be balanced across workers. Verbs
     are applied to each shard, so on ungrouped data `summarise()`,
     `slice()`, `arrange()`, and `do()` now give one result per shard rather
-    than one per worker.
+    than one per worker, and window and summary functions in `mutate()` and
+    `filter()` are computed within each shard.
   * `cluster_assign()`, `cluster_copy()`, `cluster_library()`, and
     `cluster_rm()` no longer modify worker environments. The values and
     packages are instead made available to every verb and `cluster_map()`
