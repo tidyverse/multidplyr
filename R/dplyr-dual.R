@@ -43,7 +43,7 @@ right_join.multidplyr_party_df <- function(
   suffix = c(".x", ".y")
 ) {
   y <- auto_copy(x, y, copy = copy)
-  shard_call_dual("right_join", x, y, enquos(...), by = by, suffix = suffix)
+  host_call_dual("right_join", x, y, enquos(...), by = by, suffix = suffix)
 }
 
 #' @importFrom dplyr inner_join
@@ -71,7 +71,7 @@ full_join.multidplyr_party_df <- function(
   suffix = c(".x", ".y")
 ) {
   y <- auto_copy(x, y, copy = copy)
-  shard_call_dual("full_join", x, y, enquos(...), by = by, suffix = suffix)
+  host_call_dual("full_join", x, y, enquos(...), by = by, suffix = suffix)
 }
 
 #' @importFrom dplyr anti_join
@@ -94,26 +94,26 @@ semi_join.multidplyr_party_df <- function(x, y, ..., by = NULL, copy = FALSE) {
 # Exported onload
 intersect.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   y <- auto_copy(x, y, copy = copy)
-  shard_call_dual("intersect", x, y, enquos(...))
+  host_call_dual("intersect", x, y, enquos(...))
 }
 
 #' @importFrom dplyr union
 # Exported onload
 union.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   y <- auto_copy(x, y, copy = copy)
-  shard_call_dual("union", x, y, enquos(...))
+  host_call_dual("union", x, y, enquos(...))
 }
 
 #' @importFrom dplyr union_all
 #' @export
 union_all.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   y <- auto_copy(x, y, copy = copy)
-  shard_call_dual("union_all", x, y, enquos(...))
+  host_call_dual("union_all", x, y, enquos(...))
 }
 
 #' @importFrom dplyr setdiff
 # Exported onload
 setdiff.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   y <- auto_copy(x, y, copy = copy)
-  shard_call_dual("setdiff", x, y, enquos(...))
+  host_call_dual("setdiff", x, y, enquos(...))
 }

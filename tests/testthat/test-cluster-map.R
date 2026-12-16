@@ -3,6 +3,25 @@ test_that("results come back in input order", {
   expect_equal(cluster_map(cl, 4:1, function(x) x^2), list(16, 9, 4, 1))
 })
 
+test_that("list inputs and additional arguments are supported", {
+  cl <- default_cluster()
+
+  expect_equal(
+    cluster_map(
+      cl,
+      list(1:2, 3:4),
+      function(x, scale, offset) x * scale + offset,
+      scale = 2,
+      offset = 1
+    ),
+    list(c(3, 5), c(7, 9))
+  )
+})
+
+test_that("empty input returns an empty list", {
+  expect_equal(cluster_map(default_cluster(), integer(), identity), list())
+})
+
 test_that("errors carry the element index", {
   cl <- default_cluster()
   expect_snapshot(

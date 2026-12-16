@@ -70,6 +70,7 @@ test_that("metadata is computed locally", {
   pf <- partition(tibble(x = 1:10, y = 2), cl)
   expect_equal(dim(pf), c(10, 2))
   expect_equal(as.character(tbl_vars(pf)), c("x", "y"))
+  expect_equal(as.data.frame(pf), data.frame(x = 1:10, y = rep(2, 10)))
 
   pf2 <- pf %>% group_by(x)
   expect_equal(group_vars(pf2), "x")
@@ -83,6 +84,9 @@ test_that("head slices shards before binding", {
 
   pf <- partition(df, cl)
   expect_equal(head(pf), head(df))
+  expect_equal(head(pf, 0), head(df, 0))
+  expect_equal(head(pf, 15), head(df, 15))
+  expect_equal(head(pf, 200), df)
 })
 
 test_that("can print partydf", {
@@ -91,6 +95,11 @@ test_that("can print partydf", {
 
   expect_snapshot(pf)
   expect_snapshot(pf %>% group_by(y))
+  expect_output(
+    suppressWarnings(print(pf, n = 2)),
+    "# A tibble: 2 x 1",
+    fixed = TRUE
+  )
 })
 
 test_that("factor, Date and POSIXct columns round-trip", {

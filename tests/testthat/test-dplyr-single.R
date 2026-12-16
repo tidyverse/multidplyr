@@ -20,6 +20,29 @@ test_that("verbs pass through to shards", {
   )
 })
 
+test_that("grouping options and metadata survive shard evaluation", {
+  pf <- party_df(
+    default_cluster(),
+    list(
+      tibble(g = c(1, 1), h = c(1, 2), x = 1:2),
+      tibble(g = c(2, 2), h = c(1, 2), x = 3:4)
+    )
+  )
+
+  grouped <- pf %>% group_by(g) %>% group_by(h, .add = TRUE)
+  expect_equal(group_vars(grouped), c("g", "h"))
+
+  out <- grouped %>% summarise(total = sum(x))
+  expect_equal(group_vars(out), "g")
+  expect_equal(
+    collect(out) %>% arrange(g, h),
+    collect(pf) %>%
+      group_by(g, h) %>%
+      summarise(total = sum(x)) %>%
+      arrange(g, h)
+  )
+})
+
 test_that("ungroup is local and verbs follow", {
   cl <- default_cluster()
 

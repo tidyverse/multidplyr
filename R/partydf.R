@@ -199,6 +199,10 @@ dim.multidplyr_party_df <- function(x) {
 #' @importFrom utils head
 #' @export
 head.multidplyr_party_df <- function(x, n = 6L, ...) {
+  if (n == 0L) {
+    return(vctrs::vec_slice(x$shards[[1]], integer()))
+  }
+
   pieces <- vector("list", length(x$shards))
   left <- n
 
@@ -238,14 +242,15 @@ print.multidplyr_party_df <- function(x, ..., n = NULL, width = NULL) {
     sep = ""
   )
   cat("\n")
-  print(tibble::trunc_mat(head(x, 6), n = 6, width = width))
+  n <- n %||% 6L
+  print(tibble::trunc_mat(head(x, n), n = n, width = width))
 
   invisible(x)
 }
 
 #' @export
 as.data.frame.multidplyr_party_df <- function(x, row.names, optional, ...) {
-  dplyr::bind_rows(x$shards)
+  as.data.frame(dplyr::bind_rows(x$shards))
 }
 
 #' @importFrom dplyr collect

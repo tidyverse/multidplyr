@@ -139,6 +139,27 @@ shard_call_dual <- function(.verb, .x, .y, dots, ...) {
   new_party_df(cl, lapply(res, `[[`, "data"), groups = res[[1]]$groups)
 }
 
+host_call_dual <- function(.verb, .x, .y, dots, ...) {
+  x <- collect(.x)
+  y <- if (is_party_df(.y)) collect(.y) else .y
+  out <- rlang::eval_bare(rlang::call2(
+    .verb,
+    x,
+    y,
+    !!!dots,
+    !!!list(...),
+    .ns = "dplyr"
+  ))
+
+  groups <- dplyr::group_vars(out)
+  partitioned <- partition(
+    dplyr::ungroup(out),
+    .x$cluster,
+    n_shards = length(.x$shards)
+  )
+  new_party_df(.x$cluster, partitioned$shards, groups)
+}
+
 pool_map <- function(pool, ...) {
   workers <- mizu::mizu_pool_info(pool)$workers
   if (!any(workers %in% c("live", "claiming"))) {
