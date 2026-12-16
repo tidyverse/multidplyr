@@ -26,13 +26,10 @@ Matloff and [distributedR](https://github.com/vertica/DistributedR) by
 the Vertica Analytics team.
 
 multidplyr is built on [mizu](https://shikokuchuo.net/mizu/) and
-[mori](https://mori.r-lib.org/): the workers form a single work-stealing
-process pool and the data lives in shared memory. `partition()` performs
-no data copies in the host session — the data is shared once and sliced
-in parallel on the workers — verb results return as zero-copy views for
-ungrouped data with plain columns, and cross with a single serialisation
-(no deep copy) otherwise. Load is balanced dynamically, so a slow shard
-no longer holds back the others.
+[mori](https://mori.r-lib.org/). The workers form a single pool that
+balances load dynamically, so a slow shard does not hold back the
+others. The data lives in shared memory, so it is shared with the
+workers rather than copied to them.
 
 Due to the overhead associated with communicating between the nodes, you
 won’t see much performance improvement with simple operations on less

@@ -1,32 +1,27 @@
 # multidplyr (development version)
 
 * multidplyr has been rewritten on top of
-  [mizu](https://shikokuchuo.net/mizu/) (a work-stealing pool of R
-  processes over shared memory) and [mori](https://mori.r-lib.org/)
-  (zero-copy sharing of R objects). `partition()` no longer copies data in
-  the host session: the data is shared once and sliced in parallel on the
-  workers. Verb results return as zero-copy views for ungrouped data with
-  plain columns, and cross with a single serialization (no deep copy)
-  otherwise.
+  [mizu](https://shikokuchuo.net/mizu/) and
+  [mori](https://mori.r-lib.org/). Workers now form a single pool that
+  balances load dynamically, and data lives in shared memory, so it is
+  shared with the workers rather than copied to them.
 
 * Breaking changes:
 
   * `cluster_call()`, `cluster_send()`, `cluster_assign_each()`,
     `cluster_assign_partition()`, and subsetting of clusters with `[` have
-    been removed: a work-stealing pool gives no per-worker guarantees. Use
+    been removed, as work is no longer assigned to specific workers. Use
     the new `cluster_map()` to evaluate a function over a vector of inputs
     on the workers (e.g. reading one file per shard).
   * `party_df()` now takes a list of data frames (the shards) rather than
-    the name of a data frame that exists on every worker.
+    the name of a data frame that exists on every worker. It no longer has
+    an `auto_rm` argument: shards are cleaned up automatically.
   * `partition()` gains an `n_shards` argument; by default it creates up to
-    4 shards per worker so the pool can balance load dynamically.
+    4 shards per worker so that load can be balanced across workers.
   * `cluster_assign()`, `cluster_copy()`, `cluster_library()`, and
-    `cluster_rm()` no longer modify worker environments; they maintain a
-    registry of values and packages that is made visible to every verb
-    evaluation.
-  * The `Cleaner`/`auto_rm` shard lifecycle is gone: shard memory is
-    reclaimed by garbage collection.
-
+    `cluster_rm()` no longer modify worker environments. The values and
+    packages are instead made available to every verb and `cluster_map()`
+    call.
 
 # multidplyr 0.1.4
 
