@@ -81,6 +81,35 @@ test_that("copied set operations match local results across shards", {
   )
 })
 
+test_that("union_all reconciles columns and types across all shards", {
+  cl <- default_cluster()
+  pf <- party_df(
+    cl,
+    list(
+      tibble(x = 1L, value = "a"),
+      tibble(x = 2.5, value = "b")
+    ),
+    groups = "value"
+  )
+  y <- tibble(value = "c", x = 3L)
+
+  out <- union_all(pf, y, copy = TRUE)
+  expect_equal(group_vars(out), "value")
+  expect_equal(collect(out), union_all(collect(pf), y))
+
+  y_pf <- party_df(
+    cl,
+    list(
+      tibble(value = "c", x = 3L),
+      tibble(value = "d", x = 4.5)
+    )
+  )
+  expect_equal(
+    collect(union_all(pf, y_pf)),
+    union_all(collect(pf), collect(y_pf))
+  )
+})
+
 test_that("set operations match local results", {
   pf1 <- partition(tibble(x = c(1, 2)), default_cluster())
   pf2 <- partition(tibble(x = c(1, 3)), default_cluster())
