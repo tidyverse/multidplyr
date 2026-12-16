@@ -106,8 +106,8 @@ greedy_bins <- function(counts, bin_rows) {
 #'
 #' @param cluster A cluster.
 #' @param shards A list of data frames, one per shard. All shards must have
-#'   the same column names. Grouped data frames are ungrouped and their
-#'   group variables must agree.
+#'   the same column names. Grouped and rowwise data frames are ungrouped
+#'   and their group variables must agree.
 #' @param groups A character vector of grouping variables, applied to every
 #'   shard when a verb is evaluated. Defaults to the shards' own grouping.
 #' @return An S3 object with class `multidplyr_party_df`.

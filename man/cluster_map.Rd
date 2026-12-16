@@ -9,22 +9,22 @@ cluster_map(cluster, .x, .f, ...)
 \arguments{
 \item{cluster}{A cluster.}
 
-\item{.x}{A vector or list of inputs; `.f` is called once per element.}
+\item{.x}{A vector or list of inputs; \code{.f} is called once per element.}
 
-\item{.f}{A function applied as `.f(.x[[i]], ...)`. It is serialised to
+\item{.f}{A function applied as \code{.f(.x[[i]], ...)}. It is serialised to
 the workers with its enclosing environment, so keep that small. Objects
-it needs from your session can be registered with [cluster_assign()] or
-[cluster_copy()], and packages with [cluster_library()].}
+it needs from your session can be registered with \code{\link[=cluster_assign]{cluster_assign()}} or
+\code{\link[=cluster_copy]{cluster_copy()}}, and packages with \code{\link[=cluster_library]{cluster_library()}}.}
 
-\item{...}{Additional arguments passed to `.f`.}
+\item{...}{Additional arguments passed to \code{.f}.}
 }
 \value{
 A list of results in input order.
 }
 \description{
-`cluster_map()` evaluates `.f` on each element of `.x` on the cluster's
+\code{cluster_map()} evaluates \code{.f} on each element of \code{.x} on the cluster's
 workers, balancing the work dynamically. One use is building the shards of
-a [party_df()] in parallel, e.g. reading one file per shard.
+a \code{\link[=party_df]{party_df()}} in parallel, e.g. reading one file per shard.
 }
 \examples{
 cl <- default_cluster()

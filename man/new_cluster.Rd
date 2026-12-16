@@ -11,7 +11,7 @@ new_cluster(n)
 number of cores in your computer as it will degrade performance.}
 }
 \value{
-A `multidplyr_cluster` object.
+A \code{multidplyr_cluster} object.
 }
 \description{
 A cluster is a pool of worker R processes managed by

@@ -16,16 +16,16 @@ observations in a group will be assigned to the same shard.}
 shards per worker so that the pool can balance load dynamically.}
 }
 \value{
-A [party_df].
+A \link{party_df}.
 }
 \description{
 Partitioning ensures that all observations in a group end up in the same
-shard. To keep the shards balanced, `partition()` uses a greedy algorithm
+shard. To keep the shards balanced, \code{partition()} uses a greedy algorithm
 that iteratively assigns each group to the shard that currently has the
 fewest rows.
 }
 \details{
-The data is copied once into shared memory (via [mori::share()]) and
+The data is copied once into shared memory (via \code{\link[mori:share]{mori::share()}}) and
 sliced into shards in parallel on the workers, so it is never copied per
 worker. The shared copy is released once the shards have been created.
 }

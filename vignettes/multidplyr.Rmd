@@ -33,7 +33,7 @@ cluster
 
 (In the examples, you'll also see the use of `default_cluster()`; this is designed specifically for the constraints of R CMD check, so I don't recommend using it in your own code.)
 
-A cluster consists of multiple R processes in a single [mizu](https://shikokuchuo.net/mizu/) pool. The pool work-steals: shards of a computation are claimed by whichever worker is idle next, so load is balanced dynamically. Data lives in shared memory (via [mori](https://mori.r-lib.org/)), so partitioning copies the data once into shared memory rather than once per worker, and results that can be represented as views over the shared memory come back without copying. multidplyr runs on 64-bit Linux (kernel >= 5.3), macOS, and Windows; on Linux, shared memory is bounded by `/dev/shm`.
+A cluster consists of multiple R processes in a single [mizu](https://shikokuchuo.net/mizu/) pool. The pool work-steals: shards of a computation are claimed by whichever worker is idle next, so load is balanced dynamically. Data lives in shared memory (via [mori](https://mori.r-lib.org/)), so partitioning copies the data once into shared memory rather than once per worker, and results that can be represented as views over the shared memory come back without copying.
 
 ## Add data
 

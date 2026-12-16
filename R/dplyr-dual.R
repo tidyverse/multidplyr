@@ -91,14 +91,14 @@ semi_join.multidplyr_party_df <- function(x, y, ..., by = NULL, copy = FALSE) {
 # setops ------------------------------------------------------------------
 
 #' @importFrom dplyr intersect
-# Exported onload
+#' @export
 intersect.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   y <- auto_copy(x, y, copy = copy)
   host_call_dual("intersect", x, y, ...)
 }
 
 #' @importFrom dplyr union
-# Exported onload
+#' @export
 union.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   y <- auto_copy(x, y, copy = copy)
   host_call_dual("union", x, y, ...)
@@ -190,7 +190,7 @@ union_all_routed <- function(x, y_shards, ptype) {
 }
 
 #' @importFrom dplyr setdiff
-# Exported onload
+#' @export
 setdiff.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   y <- auto_copy(x, y, copy = copy)
   host_call_dual("setdiff", x, y, ...)

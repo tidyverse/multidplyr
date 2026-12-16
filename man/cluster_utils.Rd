@@ -28,12 +28,12 @@ cluster_library(cluster, packages)
 \item{packages}{Character vector of packages to load.}
 }
 \value{
-All functions return `cluster` invisibly, so calls can be piped
-  together.
+All functions return \code{cluster} invisibly, so calls can be piped
+together.
 }
 \description{
-These functions maintain the cluster's *registry*: the set of values and
-packages made visible inside every verb evaluation and [cluster_map()]
+These functions maintain the cluster's \emph{registry}: the set of values and
+packages made visible inside every verb evaluation and \code{\link[=cluster_map]{cluster_map()}}
 call. Use them to give workers access to objects (e.g. helper functions or
 lookup tables) and packages from your session.
 }

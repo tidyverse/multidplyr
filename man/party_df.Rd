@@ -2,7 +2,7 @@
 % Please edit documentation in R/partydf.R
 \name{party_df}
 \alias{party_df}
-\title{A `party_df` partitioned data frame}
+\title{A \code{party_df} partitioned data frame}
 \usage{
 party_df(cluster, shards, groups = character())
 }
@@ -10,20 +10,20 @@ party_df(cluster, shards, groups = character())
 \item{cluster}{A cluster.}
 
 \item{shards}{A list of data frames, one per shard. All shards must have
-the same column names. Grouped data frames are ungrouped and their
-group variables must agree.}
+the same column names. Grouped and rowwise data frames are ungrouped
+and their group variables must agree.}
 
 \item{groups}{A character vector of grouping variables, applied to every
 shard when a verb is evaluated. Defaults to the shards' own grouping.}
 }
 \value{
-An S3 object with class `multidplyr_party_df`.
+An S3 object with class \code{multidplyr_party_df}.
 }
 \description{
 This S3 class represents a data frame partitioned across a cluster. You
 can use this constructor if you have already computed the shards yourself
-(e.g. by reading one file per shard with [cluster_map()]). If not, start
-with [partition()] instead.
+(e.g. by reading one file per shard with \code{\link[=cluster_map]{cluster_map()}}). If not, start
+with \code{\link[=partition]{partition()}} instead.
 }
 \examples{
 # Read one file per shard on the workers, then bind them into a party_df

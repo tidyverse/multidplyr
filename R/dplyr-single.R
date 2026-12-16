@@ -5,7 +5,7 @@ arrange.multidplyr_party_df <- function(.data, ..., .by_group = FALSE) {
 }
 
 #' @importFrom dplyr filter
-# exported on load
+#' @export
 filter.multidplyr_party_df <- function(.data, ...) {
   shard_call(.data, "filter", enquos(...))
 }

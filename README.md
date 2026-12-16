@@ -52,10 +52,6 @@ And the development version from [GitHub](https://github.com/) with:
 pak::pak("tidyverse/multidplyr")
 ```
 
-multidplyr runs on 64-bit Linux (kernel \>= 5.3), macOS, and Windows.
-The data lives in shared memory, so on Linux the partitions are bounded
-by `/dev/shm` (typically half of RAM).
-
 ## Usage
 
 To use multidplyr, you first create a cluster of the desired number of
