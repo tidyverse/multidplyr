@@ -4,7 +4,7 @@
       partition(df, cl, n_shards = 0)
     Condition
       Error in `partition()`:
-      ! `n_shards` must be a positive number.
+      ! `n_shards` must be a positive whole number.
 
 # party_df validates its shards
 

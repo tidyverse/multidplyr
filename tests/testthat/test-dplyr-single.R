@@ -50,7 +50,7 @@ test_that("rowwise data stays rowwise across verbs", {
   pf <- partition(rowwise(df), cl, n_shards = 2)
   expect_equal(
     pf %>% mutate(m = max(a, b)) %>% mutate(m2 = max(m, 8L)) %>% collect(),
-    df %>% mutate(m = pmax(a, b), m2 = pmax(m, 8L))
+    rowwise(df) %>% mutate(m = max(a, b), m2 = max(m, 8L))
   )
   expect_equal(
     ungroup(pf) %>% mutate(m = max(a, b)) %>% pull(m),
@@ -62,6 +62,11 @@ test_that("rowwise data stays rowwise across verbs", {
     mutate(total = mod + 1L) %>%
     collect()
   expect_equal(sort(out$total), 2:11)
+})
+
+test_that("rowwise ungroup rejects variables", {
+  pf <- partition(rowwise(tibble(x = 1:4)), default_cluster())
+  expect_error(ungroup(pf, x), "`...` must be empty")
 })
 
 test_that("ungroup is local and verbs follow", {

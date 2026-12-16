@@ -30,6 +30,15 @@ test_that("errors carry the element index", {
   )
 })
 
+test_that("results resembling worker errors are returned unchanged", {
+  expected <- structure(
+    list(error = NULL),
+    class = "multidplyr_worker_error"
+  )
+  out <- cluster_map(default_cluster(), 1, function(x) expected)
+  expect_identical(out, list(expected))
+})
+
 test_that("registry values are visible inside .f", {
   cl <- default_cluster()
   cluster_assign(cl, y = 10)

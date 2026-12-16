@@ -34,8 +34,12 @@ partition <- function(data, cluster, n_shards = NULL) {
   if (is.null(n_shards)) {
     n_shards <- max(1L, min(nrow(data), 4L * length(cluster)))
   } else {
-    if (length(n_shards) != 1L || !is.numeric(n_shards) || n_shards < 1) {
-      cli::cli_abort("{.arg n_shards} must be a positive number.")
+    if (
+      !is_scalar_integerish(n_shards, finite = TRUE) ||
+        n_shards < 1 ||
+        n_shards > .Machine$integer.max
+    ) {
+      cli::cli_abort("{.arg n_shards} must be a positive whole number.")
     }
     n_shards <- as.integer(n_shards)
   }
@@ -146,6 +150,12 @@ party_df <- function(cluster, shards, groups = character()) {
   } else {
     character()
   }
+  groups <- groups %||% character()
+  if (!is.character(groups) || anyDuplicated(groups) > 0L) {
+    cli::cli_abort(
+      "{.arg groups} must be a character vector of unique column names."
+    )
+  }
   if (length(groups) == 0L) {
     groups <- shard_groups
   } else if (length(shard_groups) > 0L && !identical(shard_groups, groups)) {
@@ -218,6 +228,13 @@ dim.multidplyr_party_df <- function(x) {
 #' @importFrom utils head
 #' @export
 head.multidplyr_party_df <- function(x, n = 6L, ...) {
+  regroup(head_rows(x, n), x)
+}
+
+head_rows <- function(x, n) {
+  if (n < 0L) {
+    n <- max(sum(shard_rows(x)) + n, 0L)
+  }
   if (n == 0L) {
     return(vctrs::vec_slice(x$shards[[1]], integer()))
   }
@@ -238,6 +255,16 @@ head.multidplyr_party_df <- function(x, n = 6L, ...) {
   }
 
   dplyr::bind_rows(pieces)
+}
+
+regroup <- function(data, x) {
+  if (x$rowwise) {
+    dplyr::rowwise(data, dplyr::all_of(x$groups))
+  } else if (length(x$groups)) {
+    dplyr::grouped_df(data, x$groups)
+  } else {
+    data
+  }
 }
 
 #' @export
@@ -262,7 +289,7 @@ print.multidplyr_party_df <- function(x, ..., n = NULL, width = NULL) {
   )
   cat("\n")
   n <- n %||% 6L
-  print(tibble::trunc_mat(head(x, n), n = n, width = width))
+  print(tibble::trunc_mat(head_rows(x, n), n = n, width = width))
 
   invisible(x)
 }
@@ -275,12 +302,7 @@ as.data.frame.multidplyr_party_df <- function(x, row.names, optional, ...) {
 #' @importFrom dplyr collect
 #' @export
 collect.multidplyr_party_df <- function(x, ...) {
-  out <- dplyr::bind_rows(x$shards)
-  if (length(x$groups)) {
-    dplyr::grouped_df(out, x$groups)
-  } else {
-    out
-  }
+  regroup(dplyr::bind_rows(x$shards), x)
 }
 
 #' @importFrom dplyr pull
@@ -293,8 +315,11 @@ pull.multidplyr_party_df <- function(.data, var = -1, ...) {
 #' @importFrom dplyr ungroup
 #' @export
 ungroup.multidplyr_party_df <- function(x, ...) {
+  if (x$rowwise) {
+    check_dots_empty()
+  }
   vars <- enquos(...)
-  if (length(vars) == 0L || x$rowwise) {
+  if (length(vars) == 0L) {
     groups <- character()
   } else {
     drop <- tidyselect::vars_select(x$groups, !!!vars)

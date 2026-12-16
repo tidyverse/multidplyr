@@ -14,7 +14,7 @@
 # the shard into it.
 
 worker_try <- function(.x, .fn, ...) {
-  tryCatch(.fn(.x, ...), error = function(cnd) {
+  tryCatch(list(value = .fn(.x, ...)), error = function(cnd) {
     compact <- function(cnd) {
       cnd$call <- if (rlang::is_call_simple(cnd$call)) cnd$call[1]
       cnd$trace <- NULL
@@ -185,12 +185,7 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
 }
 
 host_call_dual <- function(.verb, .x, .y, ...) {
-  x <- dplyr::bind_rows(.x$shards)
-  if (.x$rowwise) {
-    x <- dplyr::rowwise(x, dplyr::all_of(.x$groups))
-  } else if (length(.x$groups)) {
-    x <- dplyr::grouped_df(x, .x$groups)
-  }
+  x <- collect(.x)
   y <- if (is_party_df(.y)) collect(.y) else .y
   out <- rlang::eval_bare(rlang::call2(.verb, x, y, ..., .ns = "dplyr"))
 
@@ -255,5 +250,5 @@ collect_map <- function(map) {
       parent = res[[idx]]$error
     )
   }
-  res
+  lapply(res, `[[`, "value")
 }

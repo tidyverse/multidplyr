@@ -36,6 +36,17 @@ test_that("n_shards controls the shard count", {
   expect_snapshot(partition(df, cl, n_shards = 0), error = TRUE)
 })
 
+test_that("n_shards must be a positive whole number", {
+  cl <- default_cluster()
+  df <- tibble(x = 1:3)
+
+  expect_error(partition(df, cl, n_shards = 1.9), "positive whole number")
+  expect_error(partition(df, cl, n_shards = NA_real_), "positive whole number")
+  expect_error(partition(df, cl, n_shards = NaN), "positive whole number")
+  expect_error(partition(df, cl, n_shards = Inf), "positive whole number")
+  expect_error(partition(df, cl, n_shards = 3e9), "positive whole number")
+})
+
 test_that("zero-row frames keep their columns", {
   cl <- default_cluster()
   df <- tibble(x = integer(), y = character())
@@ -56,6 +67,21 @@ test_that("party_df validates its shards", {
     party_df(cl, list(tibble(x = 1)), groups = "g")
     party_df(cl, list(rowwise(tibble(x = 1)), tibble(x = 1)))
   })
+})
+
+test_that("party_df validates groups", {
+  cl <- default_cluster()
+  shards <- list(tibble(g = 1, x = 2))
+
+  expect_error(
+    party_df(cl, shards, groups = c("g", "g")),
+    "character vector of unique column names"
+  )
+  expect_error(
+    party_df(cl, shards, groups = factor("g")),
+    "character vector of unique column names"
+  )
+  expect_equal(group_vars(party_df(cl, shards, groups = NULL)), character())
 })
 
 test_that("party_df drops the names of its shards", {
@@ -105,6 +131,32 @@ test_that("head slices shards before binding", {
   expect_equal(head(pf, 0), head(df, 0))
   expect_equal(head(pf, 15), head(df, 15))
   expect_equal(head(pf, 200), df)
+  expect_equal(head(pf, -15), head(df, -15))
+  expect_equal(head(pf, -200), head(df, -200))
+})
+
+test_that("collect restores grouping and rowwise metadata", {
+  cl <- default_cluster()
+
+  grouped <- group_by(tibble(g = c(1, 1, 2), x = 1:3), g)
+  expect_equal(collect(partition(grouped, cl, n_shards = 2)), grouped)
+
+  rowwise <- rowwise(tibble(id = 1:4, x = 1:4), id)
+  expect_equal(collect(partition(rowwise, cl, n_shards = 2)), rowwise)
+})
+
+test_that("head preserves grouping and rowwise metadata", {
+  cl <- default_cluster()
+
+  grouped <- group_by(tibble(g = c(1, 1, 2), x = 1:3), g) %>%
+    partition(cl, n_shards = 2)
+  expect_equal(head(grouped), head(collect(grouped)))
+  expect_equal(head(grouped, 0), head(collect(grouped), 0))
+
+  rowwise <- rowwise(tibble(id = 1:4, x = 1:4), id) %>%
+    partition(cl, n_shards = 2)
+  expect_equal(head(rowwise), head(collect(rowwise)))
+  expect_equal(head(rowwise, 0), head(collect(rowwise), 0))
 })
 
 test_that("can print partydf", {
