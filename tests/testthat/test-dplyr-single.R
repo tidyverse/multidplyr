@@ -43,6 +43,27 @@ test_that("grouping options and metadata survive shard evaluation", {
   )
 })
 
+test_that("rowwise data stays rowwise across verbs", {
+  cl <- default_cluster()
+  df <- tibble(a = 1:10, b = 10:1)
+
+  pf <- partition(rowwise(df), cl, n_shards = 2)
+  expect_equal(
+    pf %>% mutate(m = max(a, b)) %>% mutate(m2 = max(m, 8L)) %>% collect(),
+    df %>% mutate(m = pmax(a, b), m2 = pmax(m, 8L))
+  )
+  expect_equal(
+    ungroup(pf) %>% mutate(m = max(a, b)) %>% pull(m),
+    rep(10L, 10)
+  )
+
+  out <- partition(group_by(df, a), cl) %>%
+    do(mod = sum(.$b)) %>%
+    mutate(total = mod + 1L) %>%
+    collect()
+  expect_equal(sort(out$total), 2:11)
+})
+
 test_that("ungroup is local and verbs follow", {
   cl <- default_cluster()
 
@@ -61,6 +82,22 @@ test_that("an error in one shard aborts the verb", {
 
   pf <- partition(tibble(x = 1:10), cl)
   expect_snapshot(pf %>% mutate(y = stop("boom")), error = TRUE)
+})
+
+test_that("remote errors keep their full cause chain", {
+  cl <- default_cluster()
+  pf <- partition(tibble(x = 1:10), cl)
+
+  cluster_assign(cl, msg = strrep("x", 5000))
+  on.exit(cluster_rm(cl, "msg"))
+  err <- expect_error(pf %>% mutate(y = stop(msg)))
+  expect_equal(conditionMessage(err$parent$parent), strrep("x", 5000))
+
+  err <- expect_error(
+    pf %>% mutate(y = vctrs::vec_c(x, "a", .ptype = integer()))
+  )
+  expect_s3_class(err$parent, "dplyr:::mutate_error")
+  expect_s3_class(err$parent$parent, "vctrs_error_cast")
 })
 
 test_that("tryCatch inside verb expressions works", {

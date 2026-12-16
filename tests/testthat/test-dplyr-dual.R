@@ -43,6 +43,85 @@ test_that("joins match local results", {
   expect_equal(pf1 %>% anti_join(pf2, by = "x") %>% pull(x), 2)
 })
 
+test_that("joins forward extra arguments", {
+  x <- tibble(x = 1:4, a = letters[1:4])
+  y <- tibble(x = c(2L, 2L, NA), b = c("two", "deux", "na"))
+  pf <- partition(x, default_cluster(), n_shards = 2)
+
+  expect_equal(
+    pf %>%
+      left_join(y, by = "x", copy = TRUE, keep = TRUE, multiple = "first") %>%
+      collect(),
+    left_join(x, y, by = "x", keep = TRUE, multiple = "first")
+  )
+  expect_equal(
+    pf %>%
+      full_join(y, by = "x", copy = TRUE, na_matches = "never") %>%
+      collect(),
+    full_join(x, y, by = "x", na_matches = "never")
+  )
+})
+
+test_that("host-side verbs keep groups within a single shard", {
+  x <- tibble(g = rep(letters[1:4], each = 3), x = 1:12)
+  y <- tibble(x = c(2L, 20L), z = c("two", "twenty"))
+  pf <- x %>% group_by(g) %>% partition(default_cluster(), n_shards = 2)
+
+  local <- x %>% group_by(g) %>% full_join(y, by = "x")
+  out <- pf %>% full_join(y, by = "x", copy = TRUE)
+  expect_equal(group_vars(out), "g")
+  expect_equal(
+    out %>% summarise(n = dplyr::n()) %>% collect() %>% arrange(g),
+    local %>% summarise(n = dplyr::n())
+  )
+
+  expect_equal(
+    pf %>%
+      union_all(pf) %>%
+      summarise(n = dplyr::n()) %>%
+      collect() %>%
+      arrange(g),
+    x %>% dplyr::count(g) %>% mutate(n = 2L * n)
+  )
+  expect_equal(
+    pf %>%
+      union_all(x, copy = TRUE) %>%
+      summarise(n = dplyr::n()) %>%
+      collect() %>%
+      arrange(g),
+    x %>% dplyr::count(g) %>% mutate(n = 2L * n)
+  )
+})
+
+test_that("grouped union_all routes rows to the shard holding their group", {
+  cl <- default_cluster()
+  x <- tibble(g = rep(letters[1:4], each = 3), x = 1:12)
+  pf <- x %>% group_by(g) %>% partition(cl, n_shards = 4)
+  shard_groups <- function(pf) lapply(pf$shards, function(s) unique(s$g))
+
+  y <- tibble(x = c(20, 21.5, 22), g = factor(c("b", "e", "e")))
+  out <- union_all(pf, y, copy = TRUE)
+  expect_equal(group_vars(out), "g")
+  expect_length(out$shards, 4)
+  expect_equal(anyDuplicated(unlist(shard_groups(out))), 0)
+  expect_equal(
+    collect(out) %>% arrange(g, x),
+    union_all(group_by(x, g), y) %>% arrange(g, x)
+  )
+
+  y_pf <- partition(tibble(g = c("d", "a", "f", "a"), x = 31:34), cl)
+  out <- union_all(pf, y_pf)
+  expect_equal(anyDuplicated(unlist(shard_groups(out))), 0)
+  expect_equal(
+    collect(out) %>% arrange(g, x),
+    union_all(group_by(x, g), collect(y_pf)) %>% arrange(g, x)
+  )
+
+  out <- union_all(pf, tibble(g = "a", x = 40L), copy = TRUE)
+  untouched <- vapply(shard_groups(pf), function(g) g != "a", TRUE)
+  expect_identical(out$shards[untouched], pf$shards[untouched])
+})
+
 test_that("copied right and full joins match local results across shards", {
   x <- tibble(x = 1:4, a = letters[1:4])
   y <- tibble(x = c(2L, 5L), b = c("two", "five"))
@@ -95,7 +174,10 @@ test_that("union_all reconciles columns and types across all shards", {
 
   out <- union_all(pf, y, copy = TRUE)
   expect_equal(group_vars(out), "value")
-  expect_equal(collect(out), union_all(collect(pf), y))
+  expect_equal(
+    collect(out) %>% arrange(value),
+    union_all(collect(pf), y)
+  )
 
   y_pf <- party_df(
     cl,
@@ -105,8 +187,8 @@ test_that("union_all reconciles columns and types across all shards", {
     )
   )
   expect_equal(
-    collect(union_all(pf, y_pf)),
-    union_all(collect(pf), collect(y_pf))
+    collect(union_all(ungroup(pf), y_pf)),
+    union_all(ungroup(collect(pf)), collect(y_pf))
   )
 })
 

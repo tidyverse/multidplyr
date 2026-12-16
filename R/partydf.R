@@ -42,6 +42,7 @@ partition <- function(data, cluster, n_shards = NULL) {
 
   rows <- shard_bins(data, n_shards)
   groups <- dplyr::group_vars(data)
+  rowwise <- inherits(data, "rowwise_df")
 
   # Share once, then slice in parallel on the workers. `shared` must stay
   # alive in this frame until the workers have mapped it.
@@ -55,7 +56,7 @@ partition <- function(data, cluster, n_shards = NULL) {
   )
   shards <- collect_map(map)
 
-  new_party_df(cluster, shards, groups)
+  new_party_df(cluster, shards, groups, rowwise)
 }
 
 # Row-index assignment only: a list of integer vectors, one per shard
@@ -80,15 +81,18 @@ shard_bins <- function(data, n_shards) {
   counts <- tabulate(group_id)
   n_bins <- min(length(counts), n_shards)
 
-  bin_rows <- numeric(n_bins)
+  group_bin <- greedy_bins(counts, numeric(n_bins))
+  unname(split(seq_along(group_id), group_bin[group_id]))
+}
+
+greedy_bins <- function(counts, bin_rows) {
   group_bin <- integer(length(counts))
   for (i in seq_along(counts)) {
     j <- which.min(bin_rows)
     group_bin[[i]] <- j
     bin_rows[[j]] <- bin_rows[[j]] + counts[[i]]
   }
-
-  unname(split(seq_along(group_id), group_bin[group_id]))
+  group_bin
 }
 
 # Constructor -------------------------------------------------------------
@@ -153,14 +157,29 @@ party_df <- function(cluster, shards, groups = character()) {
     cli::cli_abort("All {.arg groups} must be columns of {.arg shards}.")
   }
 
-  shards <- lapply(shards, dplyr::ungroup)
-  new_party_df(cluster, shards, groups)
+  is_rowwise <- vapply(shards, inherits, logical(1), "rowwise_df")
+  if (any(is_rowwise) && !all(is_rowwise)) {
+    cli::cli_abort("All elements of {.arg shards} must be rowwise, or none.")
+  }
+
+  shards <- unname(lapply(shards, dplyr::ungroup))
+  new_party_df(cluster, shards, groups, rowwise = is_rowwise[[1]])
 }
 
-new_party_df <- function(cluster, shards, groups = character()) {
+new_party_df <- function(
+  cluster,
+  shards,
+  groups = character(),
+  rowwise = FALSE
+) {
   stopifnot(is_cluster(cluster))
   structure(
-    list(cluster = cluster, shards = shards, groups = groups),
+    list(
+      cluster = cluster,
+      shards = shards,
+      groups = groups,
+      rowwise = rowwise
+    ),
     class = "multidplyr_party_df"
   )
 }
@@ -275,7 +294,7 @@ pull.multidplyr_party_df <- function(.data, var = -1, ...) {
 #' @export
 ungroup.multidplyr_party_df <- function(x, ...) {
   vars <- enquos(...)
-  if (length(vars) == 0L) {
+  if (length(vars) == 0L || x$rowwise) {
     groups <- character()
   } else {
     drop <- tidyselect::vars_select(x$groups, !!!vars)

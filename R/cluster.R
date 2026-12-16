@@ -22,11 +22,7 @@ new_cluster <- function(n) {
     list(
       pool = mizu::mizu_pool(
         n_workers = n,
-        launcher = mizu::mizu_launcher(stdout = FALSE, stderr = FALSE),
-        # Larger result slots give worker errors room to carry the shard
-        # index alongside the message (512 drops the index, 2048 the index
-        # again once the call fits)
-        slot_size = 1024
+        launcher = mizu::mizu_launcher(stdout = FALSE, stderr = FALSE)
       ),
       n = n,
       env = env
@@ -42,8 +38,7 @@ length.multidplyr_cluster <- function(x) {
 
 #' @export
 print.multidplyr_cluster <- function(x, ...) {
-  status <- mizu::mizu_pool_info(x$pool)
-  state_abbr <- ifelse(status$workers == "live", cli::col_green("."), "F")
+  state_abbr <- ifelse(workers_alive(x$pool), cli::col_green("."), "F")
 
   cat_line(x$n, " session cluster [", paste(state_abbr, collapse = ""), "]")
 }

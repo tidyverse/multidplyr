@@ -1,24 +1,56 @@
 # Worker-side functions -----------------------------------------------------
 #
-# shard_slice(), shard_eval(), shard_eval_dual(), and cluster_map_eval() are
-# evaluated on mizu workers, so their environments are reset to `globalenv()`
-# in `.onLoad()`: a closure enclosed by the multidplyr namespace would make
+# worker_try(), shard_slice(), shard_cast(), shard_keys(), shard_append(),
+# shard_eval(), shard_eval_dual(), and cluster_map_eval() are evaluated on
+# mizu workers, so their environments are reset to `globalenv()` in
+# `.onLoad()`: a closure enclosed by the multidplyr namespace would make
 # every worker load the namespace (or warn under `load_all()`), and misses
 # mizu's compact closure codec. They may only use `::`-qualified calls; no
 # multidplyr installation is needed on the workers.
 #
-# Errors propagate bare to mizu's transport: the map machinery annotates
-# them with the shard index, and collect_map() on the host translates them
-# (see below).
+# worker_try() returns errors as values, giving up mizu's fail-fast: mizu's
+# own error transport truncates a condition to the result slot, which loses
+# the parent chain. The call is cut to its head because shard_eval() inlines
+# the shard into it.
+
+worker_try <- function(.x, .fn, ...) {
+  tryCatch(.fn(.x, ...), error = function(cnd) {
+    compact <- function(cnd) {
+      cnd$call <- if (rlang::is_call_simple(cnd$call)) cnd$call[1]
+      cnd$trace <- NULL
+      if (inherits(cnd$parent, "condition")) {
+        cnd$parent <- compact(cnd$parent)
+      }
+      cnd
+    }
+    structure(list(error = compact(cnd)), class = "multidplyr_worker_error")
+  })
+}
 
 shard_slice <- function(i, data, rows) {
   vctrs::vec_slice(data, rows[[i]])
+}
+
+shard_cast <- function(shard, ptype) {
+  vctrs::vec_rbind(shard, .ptype = ptype)
+}
+
+shard_keys <- function(shard, ptype) {
+  vctrs::vec_unique(vctrs::vec_cast(shard[names(ptype)], ptype))
+}
+
+shard_append <- function(i, xs, ys, targets, ptype) {
+  pieces <- lapply(seq_along(ys), function(j) {
+    vctrs::vec_slice(ys[[j]], which(targets[[j]] == i))
+  })
+  vctrs::vec_rbind(xs[[i]], !!!pieces, .ptype = ptype)
 }
 
 shard_eval <- function(
   i,
   shards,
   groups,
+  rowwise,
   verb,
   quos,
   args,
@@ -31,7 +63,9 @@ shard_eval <- function(
   rlang::local_bindings(!!!bindings, .env = globalenv())
 
   df <- shards[[i]]
-  if (length(groups)) {
+  if (rowwise) {
+    df <- dplyr::rowwise(df, dplyr::all_of(groups))
+  } else if (length(groups)) {
     df <- dplyr::group_by(df, !!!rlang::syms(groups))
   }
   out <- rlang::eval_bare(rlang::call2(
@@ -41,7 +75,11 @@ shard_eval <- function(
     !!!args,
     .ns = "dplyr"
   ))
-  list(data = dplyr::ungroup(out), groups = dplyr::group_vars(out))
+  list(
+    data = dplyr::ungroup(out),
+    groups = dplyr::group_vars(out),
+    rowwise = inherits(out, "rowwise_df")
+  )
 }
 
 shard_eval_dual <- function(
@@ -49,8 +87,8 @@ shard_eval_dual <- function(
   xs,
   ys,
   groups,
+  rowwise,
   verb,
-  quos,
   args,
   bindings,
   packages
@@ -61,19 +99,18 @@ shard_eval_dual <- function(
   rlang::local_bindings(!!!bindings, .env = globalenv())
 
   x <- xs[[i]]
-  if (length(groups)) {
+  if (rowwise) {
+    x <- dplyr::rowwise(x, dplyr::all_of(groups))
+  } else if (length(groups)) {
     x <- dplyr::group_by(x, !!!rlang::syms(groups))
   }
   y <- if (is.data.frame(ys)) ys else ys[[i]]
-  out <- rlang::eval_bare(rlang::call2(
-    verb,
-    x,
-    y,
-    !!!quos,
-    !!!args,
-    .ns = "dplyr"
-  ))
-  list(data = dplyr::ungroup(out), groups = dplyr::group_vars(out))
+  out <- rlang::eval_bare(rlang::call2(verb, x, y, !!!args, .ns = "dplyr"))
+  list(
+    data = dplyr::ungroup(out),
+    groups = dplyr::group_vars(out),
+    rowwise = inherits(out, "rowwise_df")
+  )
 }
 
 cluster_map_eval <- function(x, f, args, bindings, packages) {
@@ -95,17 +132,26 @@ shard_call <- function(.data, .verb, dots, ...) {
     .f = shard_eval,
     shards = .data$shards,
     groups = .data$groups,
+    rowwise = .data$rowwise,
     verb = .verb,
     quos = dots,
     args = list(...),
     bindings = cluster_bindings(cl),
     packages = cluster_packages(cl)
   )
-  res <- collect_map(map)
-  new_party_df(cl, lapply(res, `[[`, "data"), groups = res[[1]]$groups)
+  shard_result(cl, collect_map(map))
 }
 
-shard_call_dual <- function(.verb, .x, .y, dots, ...) {
+shard_result <- function(cluster, res) {
+  new_party_df(
+    cluster,
+    lapply(res, `[[`, "data"),
+    groups = res[[1]]$groups,
+    rowwise = res[[1]]$rowwise
+  )
+}
+
+shard_call_dual <- function(.verb, .x, .y, ...) {
   cl <- .x$cluster
   if (is_party_df(.y)) {
     if (length(.x$shards) != length(.y$shards)) {
@@ -129,40 +175,34 @@ shard_call_dual <- function(.verb, .x, .y, dots, ...) {
     xs = .x$shards,
     ys = ys,
     groups = .x$groups,
+    rowwise = .x$rowwise,
     verb = .verb,
-    quos = dots,
     args = list(...),
     bindings = cluster_bindings(cl),
     packages = cluster_packages(cl)
   )
-  res <- collect_map(map)
-  new_party_df(cl, lapply(res, `[[`, "data"), groups = res[[1]]$groups)
+  shard_result(cl, collect_map(map))
 }
 
-host_call_dual <- function(.verb, .x, .y, dots, ...) {
-  x <- collect(.x)
+host_call_dual <- function(.verb, .x, .y, ...) {
+  x <- dplyr::bind_rows(.x$shards)
+  if (.x$rowwise) {
+    x <- dplyr::rowwise(x, dplyr::all_of(.x$groups))
+  } else if (length(.x$groups)) {
+    x <- dplyr::grouped_df(x, .x$groups)
+  }
   y <- if (is_party_df(.y)) collect(.y) else .y
-  out <- rlang::eval_bare(rlang::call2(
-    .verb,
-    x,
-    y,
-    !!!dots,
-    !!!list(...),
-    .ns = "dplyr"
-  ))
+  out <- rlang::eval_bare(rlang::call2(.verb, x, y, ..., .ns = "dplyr"))
 
-  groups <- dplyr::group_vars(out)
-  partitioned <- partition(
-    dplyr::ungroup(out),
-    .x$cluster,
-    n_shards = length(.x$shards)
-  )
-  new_party_df(.x$cluster, partitioned$shards, groups)
+  partition(out, .x$cluster, n_shards = length(.x$shards))
 }
 
-pool_map <- function(pool, ...) {
-  workers <- mizu::mizu_pool_info(pool)$workers
-  if (!any(workers %in% c("live", "claiming"))) {
+workers_alive <- function(pool) {
+  mizu::mizu_pool_info(pool)$workers %in% c("live", "claiming")
+}
+
+pool_map <- function(pool, .x, .f, ...) {
+  if (!any(workers_alive(pool))) {
     cli::cli_abort(c(
       "Cluster has no live workers.",
       i = "Create a new cluster with {.fn new_cluster}."
@@ -174,7 +214,7 @@ pool_map <- function(pool, ...) {
   # at stage time. Real users' quosures chain to the global environment and
   # never trigger it.
   withCallingHandlers(
-    mizu::mizu_map(pool, ...),
+    mizu::mizu_map(pool, .x = .x, .f = worker_try, .fn = .f, ...),
     warning = function(w) {
       if (
         grepl(
@@ -190,7 +230,7 @@ pool_map <- function(pool, ...) {
 }
 
 collect_map <- function(map) {
-  tryCatch(
+  res <- tryCatch(
     mizu::mizu_collect(map),
     error = function(e) {
       if (inherits(e, "mizu_error_worker_died")) {
@@ -206,4 +246,14 @@ collect_map <- function(map) {
       cli::cli_abort("Remote computation failed in shard {idx}.", parent = e)
     }
   )
+
+  failed <- vapply(res, inherits, logical(1), "multidplyr_worker_error")
+  if (any(failed)) {
+    idx <- which(failed)[[1]]
+    cli::cli_abort(
+      "Remote computation failed in shard {idx}.",
+      parent = res[[idx]]$error
+    )
+  }
+  res
 }

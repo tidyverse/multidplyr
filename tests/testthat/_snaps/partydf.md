@@ -33,6 +33,11 @@
     Condition
       Error in `party_df()`:
       ! All `groups` must be columns of `shards`.
+    Code
+      party_df(cl, list(rowwise(tibble(x = 1)), tibble(x = 1)))
+    Condition
+      Error in `party_df()`:
+      ! All elements of `shards` must be rowwise, or none.
 
 # can print partydf
 

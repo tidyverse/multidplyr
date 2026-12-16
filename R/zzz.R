@@ -7,7 +7,11 @@
   # copy in .onLoad's frame
   ns <- asNamespace(pkgname)
   for (fn in c(
+    "worker_try",
     "shard_slice",
+    "shard_cast",
+    "shard_keys",
+    "shard_append",
     "shard_eval",
     "shard_eval_dual",
     "cluster_map_eval"

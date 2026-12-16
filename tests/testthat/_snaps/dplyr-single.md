@@ -6,7 +6,7 @@
       Error in `collect_map()`:
       ! Remote computation failed in shard 1.
       Caused by error in `dplyr::mutate()`:
-      ! In argument: `y = stop("boom")`.
+      i In argument: `y = stop("boom")`.
       Caused by error:
       ! boom
 

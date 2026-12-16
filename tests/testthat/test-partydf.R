@@ -54,7 +54,25 @@ test_that("party_df validates its shards", {
     party_df(cl, list(group_by(tibble(g = 1), g), tibble(g = 1)))
     party_df(cl, list(group_by(tibble(g = 1), g)), groups = "x")
     party_df(cl, list(tibble(x = 1)), groups = "g")
+    party_df(cl, list(rowwise(tibble(x = 1)), tibble(x = 1)))
   })
+})
+
+test_that("party_df drops the names of its shards", {
+  cl <- default_cluster()
+
+  shards <- cluster_map(cl, c(a = 1L, b = 2L), function(i) {
+    data.frame(x = rep(i, 2))
+  })
+  pf <- party_df(cl, shards)
+  expect_equal(pull(pf, x), c(1L, 1L, 2L, 2L))
+})
+
+test_that("party_df inherits rowwise from rowwise shards", {
+  cl <- default_cluster()
+
+  pf <- party_df(cl, list(rowwise(tibble(a = 1:2, b = 2:1))))
+  expect_equal(pf %>% mutate(m = max(a, b)) %>% pull(m), c(2L, 2L))
 })
 
 test_that("party_df inherits grouping from grouped shards", {
