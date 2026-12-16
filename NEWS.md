@@ -15,6 +15,8 @@
     been removed, as work is no longer assigned to specific workers. Use
     the new `cluster_map()` to evaluate a function over a vector of inputs
     on the workers (e.g. reading one file per shard).
+  * `new_cluster()` now creates at most 64 workers, the capacity of a mizu
+    pool.
   * `party_df()` now takes a list of data frames (the shards) rather than
     the name of a data frame that exists on every worker. It gains a
     `groups` argument and no longer has an `auto_rm` argument: shards are

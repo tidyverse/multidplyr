@@ -12,6 +12,12 @@ auto_copy.multidplyr_party_df <- function(x, y, copy = FALSE, ...) {
   if (is_party_df(y)) {
     y <- collect(y)
   }
+  if (!is.data.frame(y)) {
+    cli::cli_abort(
+      "{.arg y} must be a data frame or a {.cls party_df}.",
+      call = caller_env()
+    )
+  }
   # One shared region: every worker maps the same pages
   mori::share(y)
 }

@@ -9,6 +9,14 @@
       i `y` is a <data.frame> object.
       i Set `copy = TRUE` if `y` can be copied to the same source as `x` (may be slow).
 
+# copying requires a data frame
+
+    Code
+      left_join(pf, 1:3, copy = TRUE)
+    Condition
+      Error in `left_join()`:
+      ! `y` must be a data frame or a <party_df>.
+
 # joining party_dfs needs matching shard counts
 
     Code

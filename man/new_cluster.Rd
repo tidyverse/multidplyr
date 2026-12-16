@@ -7,8 +7,9 @@
 new_cluster(n)
 }
 \arguments{
-\item{n}{Number of workers to create. Avoid setting this higher than the
-number of cores in your computer as it will degrade performance.}
+\item{n}{Number of workers to create, at most 64. Avoid setting this
+higher than the number of cores in your computer as it will degrade
+performance.}
 }
 \value{
 A \code{multidplyr_cluster} object.

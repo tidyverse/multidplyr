@@ -62,7 +62,8 @@ shard_eval <- function(
   }
   rlang::local_bindings(!!!bindings, .env = globalenv())
 
-  df <- shards[[i]]
+  shard <- shards[[i]]
+  df <- shard
   if (rowwise) {
     df <- dplyr::rowwise(df, dplyr::all_of(groups))
   } else if (length(groups)) {
@@ -75,8 +76,21 @@ shard_eval <- function(
     !!!args,
     .ns = "dplyr"
   ))
+  data <- dplyr::ungroup(out)
+  # Columns the verb passed through untouched are not sent back:
+  # shard_restore() takes them from the host's own copy of the shard
+  carried <- match(
+    vapply(data, rlang::obj_address, character(1)),
+    vapply(shard, rlang::obj_address, character(1))
+  )
+  fresh <- vctrs::new_data_frame(
+    unclass(data)[is.na(carried)],
+    row.names = .row_names_info(data, 0L)
+  )
   list(
-    data = dplyr::ungroup(out),
+    data = dplyr::dplyr_reconstruct(fresh, data),
+    names = names(data),
+    carried = carried,
     groups = dplyr::group_vars(out),
     rowwise = inherits(out, "rowwise_df")
   )
@@ -139,7 +153,27 @@ shard_call <- function(.data, .verb, dots, ...) {
     bindings = cluster_bindings(cl),
     packages = cluster_packages(cl)
   )
-  shard_result(cl, collect_map(map))
+  res <- collect_map(map)
+  new_party_df(
+    cl,
+    Map(shard_restore, res, .data$shards),
+    groups = res[[1]]$groups,
+    rowwise = res[[1]]$rowwise
+  )
+}
+
+shard_restore <- function(res, shard) {
+  fresh <- is.na(res$carried)
+  cols <- vector("list", length(fresh))
+  cols[fresh] <- unclass(res$data)
+  cols[!fresh] <- unclass(shard)[res$carried[!fresh]]
+  # c() copies the names out of shared memory: a view as the names attribute
+  # makes mizu serialise every later result of the shard
+  names(cols) <- c(res$names)
+  dplyr::dplyr_reconstruct(
+    vctrs::new_data_frame(cols, row.names = .row_names_info(res$data, 0L)),
+    res$data
+  )
 }
 
 shard_result <- function(cluster, res) {

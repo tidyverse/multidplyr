@@ -12,6 +12,16 @@ test_that("length returns the number of workers", {
   expect_equal(length(default_cluster()), 2)
 })
 
+test_that("new_cluster validates the number of workers", {
+  expect_snapshot(error = TRUE, {
+    new_cluster(1.5)
+    new_cluster(0)
+    new_cluster("a")
+    new_cluster(2^31)
+  })
+  expect_error(new_cluster(65), "Can't create a cluster of 65 workers")
+})
+
 test_that("cluster has useful print method", {
   expect_snapshot(default_cluster())
 })

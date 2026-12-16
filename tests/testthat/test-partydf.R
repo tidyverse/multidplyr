@@ -122,6 +122,15 @@ test_that("metadata is computed locally", {
   expect_equal(group_vars(ungroup(pf %>% group_by(x, y), y)), "x")
 })
 
+test_that("ungroup ignores columns that are not grouping variables", {
+  cl <- default_cluster()
+  pf <- partition(tibble(x = 1:10, y = 2), cl) %>% group_by(x)
+
+  expect_equal(group_vars(ungroup(pf, y)), "x")
+  expect_error(ungroup(pf, z), class = "vctrs_error_subscript_oob")
+  expect_snapshot(ungroup(pf, new = x), error = TRUE)
+})
+
 test_that("head slices shards before binding", {
   cl <- default_cluster()
   df <- tibble(x = 1:100)
@@ -133,6 +142,22 @@ test_that("head slices shards before binding", {
   expect_equal(head(pf, 200), df)
   expect_equal(head(pf, -15), head(df, -15))
   expect_equal(head(pf, -200), head(df, -200))
+})
+
+test_that("head and print keep the columns when every shard is empty", {
+  cl <- default_cluster()
+  df <- tibble(g = c("a", "b", "a"), x = 1:3)
+
+  pf <- partition(df, cl) %>% filter(x > 3)
+  expect_equal(head(pf), df[0, ])
+  expect_output(
+    suppressWarnings(print(pf)),
+    "# A data frame: 0 x 2",
+    fixed = TRUE
+  )
+
+  grouped <- partition(group_by(df, g), cl) %>% filter(x > 3)
+  expect_equal(head(grouped), group_by(df[0, ], g))
 })
 
 test_that("collect restores grouping and rowwise metadata", {
@@ -167,7 +192,7 @@ test_that("can print partydf", {
   expect_snapshot(pf %>% group_by(y))
   expect_output(
     suppressWarnings(print(pf, n = 2)),
-    "# A tibble: 2 x 1",
+    "18 more rows",
     fixed = TRUE
   )
 })

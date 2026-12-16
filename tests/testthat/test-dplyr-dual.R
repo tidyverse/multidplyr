@@ -12,6 +12,12 @@ test_that("joining data frame requires explicit copy", {
   )
 })
 
+test_that("copying requires a data frame", {
+  pf <- partition(tibble(x = 1:6), default_cluster())
+
+  expect_snapshot(left_join(pf, 1:3, copy = TRUE), error = TRUE)
+})
+
 test_that("grouped joins can copy a party_df from another cluster", {
   x <- party_df(
     default_cluster(),

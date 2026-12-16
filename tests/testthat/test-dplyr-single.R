@@ -20,6 +20,61 @@ test_that("verbs pass through to shards", {
   )
 })
 
+test_that("columns a verb leaves untouched are not sent back", {
+  cl <- default_cluster()
+  df <- tibble(g = rep(c("a", "b", "c"), 4), x = 1:12, y = x * 2)
+  pf <- partition(group_by(df, g), cl)
+  same <- function(new, old) {
+    all(mapply(rlang::is_reference, new, old))
+  }
+  col <- function(pf, name) lapply(pf$shards, `[[`, name)
+
+  out <- pf %>% mutate(x = x + 1L, z = x - mean(x))
+  expect_true(same(col(out, "g"), col(pf, "g")))
+  expect_true(same(col(out, "y"), col(pf, "y")))
+  expect_false(same(col(out, "x"), col(pf, "x")))
+  expect_equal(
+    out %>% collect() %>% arrange(g, y),
+    df %>% group_by(g) %>% mutate(x = x + 1L, z = x - mean(x)) %>% arrange(g, y)
+  )
+
+  out <- pf %>% select(key = g, y, x) %>% rename(why = y)
+  expect_true(same(col(out, "key"), col(pf, "g")))
+  expect_true(same(col(out, "why"), col(pf, "y")))
+  expect_equal(group_vars(out), "key")
+  expect_equal(
+    out %>% collect() %>% arrange(key, x),
+    df %>% group_by(g) %>% select(key = g, why = y, x) %>% arrange(key, x)
+  )
+
+  out <- ungroup(pf) %>% mutate(y2 = y) %>% select(-g)
+  expect_equal(
+    out %>% collect() %>% arrange(x),
+    df %>% mutate(y2 = y) %>% select(-g)
+  )
+})
+
+test_that("verbs keep the class of the data when no column is new", {
+  cl <- default_cluster()
+  df <- data.frame(g = c("a", "b", "a"), x = 1:3)
+
+  out <- partition(df, cl) %>% select(x, g)
+  expect_identical(collect(out), df[c("x", "g")])
+  expect_identical(collect(filter(out, x > 3)), df[0, c("x", "g")])
+})
+
+test_that("verbs keep row names", {
+  pf <- partition(mtcars, default_cluster())
+
+  expect_identical(collect(select(pf, mpg, cyl)), select(mtcars, mpg, cyl))
+  expect_identical(collect(rename(pf, m = mpg)), rename(mtcars, m = mpg))
+  expect_identical(
+    collect(mutate(pf, mpg = mpg * 2, kpl = mpg / 2.35)),
+    mutate(mtcars, mpg = mpg * 2, kpl = mpg / 2.35)
+  )
+  expect_identical(collect(filter(pf, cyl == 4)), filter(mtcars, cyl == 4))
+})
+
 test_that("grouping options and metadata survive shard evaluation", {
   pf <- party_df(
     default_cluster(),

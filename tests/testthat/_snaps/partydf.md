@@ -39,6 +39,14 @@
       Error in `party_df()`:
       ! All elements of `shards` must be rowwise, or none.
 
+# ungroup ignores columns that are not grouping variables
+
+    Code
+      ungroup(pf, new = x)
+    Condition
+      Error in `ungroup()`:
+      ! Can't rename variables in this context.
+
 # can print partydf
 
     Code
@@ -52,7 +60,7 @@
       `trunc_mat()` was deprecated in tibble 3.1.0.
       i Printing has moved to the pillar package.
     Output
-      # A tibble: 6 x 1
+      # A data frame: 20 x 1
             y
         <int>
       1     1
@@ -61,6 +69,7 @@
       4     4
       5     5
       6     6
+      # i 14 more rows
 
 ---
 
@@ -76,7 +85,7 @@
       `trunc_mat()` was deprecated in tibble 3.1.0.
       i Printing has moved to the pillar package.
     Output
-      # A tibble: 6 x 1
+      # A data frame: 20 x 1
             y
         <int>
       1     1
@@ -85,4 +94,5 @@
       4     4
       5     5
       6     6
+      # i 14 more rows
 

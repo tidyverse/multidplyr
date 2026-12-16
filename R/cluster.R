@@ -6,27 +6,40 @@
 #' address individual workers. Workers are torn down when the cluster is
 #' garbage collected.
 #'
-#' @param n Number of workers to create. Avoid setting this higher than the
-#'   number of cores in your computer as it will degrade performance.
+#' @param n Number of workers to create, at most 64. Avoid setting this
+#'   higher than the number of cores in your computer as it will degrade
+#'   performance.
 #' @export
 #' @returns A `multidplyr_cluster` object.
 #' @examples
 #' cluster <- new_cluster(2)
 #' cluster
 new_cluster <- function(n) {
+  if (
+    !is_scalar_integerish(n, finite = TRUE) ||
+      n < 1 ||
+      n > .Machine$integer.max
+  ) {
+    cli::cli_abort("{.arg n} must be a positive whole number.")
+  }
+  n <- as.integer(n)
+
   env <- new.env(parent = emptyenv())
   env$bindings <- list()
   env$packages <- character()
 
-  structure(
-    list(
-      pool = mizu::mizu_pool(
-        n_workers = n,
-        launcher = mizu::mizu_launcher(stdout = FALSE, stderr = FALSE)
-      ),
-      n = n,
-      env = env
+  pool <- withCallingHandlers(
+    mizu::mizu_pool(
+      n_workers = n,
+      launcher = mizu::mizu_launcher(stdout = FALSE, stderr = FALSE)
     ),
+    error = function(e) {
+      cli::cli_abort("Can't create a cluster of {n} worker{?s}.", parent = e)
+    }
+  )
+
+  structure(
+    list(pool = pool, n = n, env = env),
     class = "multidplyr_cluster"
   )
 }

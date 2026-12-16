@@ -235,8 +235,9 @@ head_rows <- function(x, n) {
   if (n < 0L) {
     n <- max(sum(shard_rows(x)) + n, 0L)
   }
+  ptype <- vctrs::vec_slice(x$shards[[1]], integer())
   if (n == 0L) {
-    return(vctrs::vec_slice(x$shards[[1]], integer()))
+    return(ptype)
   }
 
   pieces <- vector("list", length(x$shards))
@@ -254,7 +255,7 @@ head_rows <- function(x, n) {
     }
   }
 
-  dplyr::bind_rows(pieces)
+  dplyr::bind_rows(ptype, pieces)
 }
 
 regroup <- function(data, x) {
@@ -289,7 +290,7 @@ print.multidplyr_party_df <- function(x, ..., n = NULL, width = NULL) {
   )
   cat("\n")
   n <- n %||% 6L
-  print(tibble::trunc_mat(head_rows(x, n), n = n, width = width))
+  print(tibble::trunc_mat(x, n = n, width = width))
 
   invisible(x)
 }
@@ -322,8 +323,12 @@ ungroup.multidplyr_party_df <- function(x, ...) {
   if (length(vars) == 0L) {
     groups <- character()
   } else {
-    drop <- tidyselect::vars_select(x$groups, !!!vars)
-    groups <- setdiff(x$groups, drop)
+    drop <- tidyselect::eval_select(
+      expr(c(!!!vars)),
+      x$shards[[1]],
+      allow_rename = FALSE
+    )
+    groups <- setdiff(x$groups, names(drop))
   }
   new_party_df(x$cluster, x$shards, groups)
 }
