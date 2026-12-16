@@ -1,5 +1,4 @@
 test_that("verbs pass through to shards", {
-  skip_if_no_mizu()
   cl <- default_cluster()
   cluster_library(cl, "dplyr")
 
@@ -22,7 +21,6 @@ test_that("verbs pass through to shards", {
 })
 
 test_that("ungroup is local and verbs follow", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   pf <- party_df(
@@ -36,7 +34,6 @@ test_that("ungroup is local and verbs follow", {
 })
 
 test_that("an error in one shard aborts the verb", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   pf <- partition(tibble(x = 1:10), cl)
@@ -44,7 +41,6 @@ test_that("an error in one shard aborts the verb", {
 })
 
 test_that("tryCatch inside verb expressions works", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   # regression: rlang errors inside a handler corrupted on workers before

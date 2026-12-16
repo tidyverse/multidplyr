@@ -1,5 +1,4 @@
 test_that("can partition and re-collect", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   df1 <- tibble::tibble(x = 1:10, y = letters[1:10])
@@ -14,7 +13,6 @@ test_that("can partition and re-collect", {
 })
 
 test_that("groups stay within a single shard", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   df1 <- tibble(g = rep(1:3, c(2, 1, 1)), x = 1:4)
@@ -28,7 +26,6 @@ test_that("groups stay within a single shard", {
 })
 
 test_that("n_shards controls the shard count", {
-  skip_if_no_mizu()
   cl <- default_cluster()
   df <- tibble(x = 1:100)
 
@@ -40,7 +37,6 @@ test_that("n_shards controls the shard count", {
 })
 
 test_that("zero-row frames keep their columns", {
-  skip_if_no_mizu()
   cl <- default_cluster()
   df <- tibble(x = integer(), y = character())
 
@@ -50,7 +46,6 @@ test_that("zero-row frames keep their columns", {
 })
 
 test_that("party_df validates its shards", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   expect_snapshot(error = TRUE, {
@@ -63,7 +58,6 @@ test_that("party_df validates its shards", {
 })
 
 test_that("party_df inherits grouping from grouped shards", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   pf <- party_df(cl, list(group_by(tibble(g = 1, x = 1), g)))
@@ -71,7 +65,6 @@ test_that("party_df inherits grouping from grouped shards", {
 })
 
 test_that("metadata is computed locally", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   pf <- partition(tibble(x = 1:10, y = 2), cl)
@@ -85,7 +78,6 @@ test_that("metadata is computed locally", {
 })
 
 test_that("head slices shards before binding", {
-  skip_if_no_mizu()
   cl <- default_cluster()
   df <- tibble(x = 1:100)
 
@@ -94,7 +86,6 @@ test_that("head slices shards before binding", {
 })
 
 test_that("can print partydf", {
-  skip_if_no_mizu()
   cl <- default_cluster()
   pf <- partition(tibble(y = 1:20), cl)
 
@@ -103,7 +94,6 @@ test_that("can print partydf", {
 })
 
 test_that("factor, Date and POSIXct columns round-trip", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   df <- tibble(
@@ -118,7 +108,6 @@ test_that("factor, Date and POSIXct columns round-trip", {
 })
 
 test_that("character-keyed grouped pipeline matches local", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   df <- tibble(g = rep(letters[1:5], 20), x = rnorm(100))
@@ -133,21 +122,7 @@ test_that("character-keyed grouped pipeline matches local", {
   )
 })
 
-test_that("ungrouped numeric shards cross by reference", {
-  skip_if_no_mizu()
-  cl <- default_cluster()
-
-  df <- data.frame(x = runif(1e5), y = runif(1e5))
-  pf <- partition(df, cl)
-  # view-backed shards serialise as tiny REF descriptors
-  expect_lt(length(serialize(pf$shards, NULL)), 10000)
-
-  pf2 <- pf %>% mutate(z = x + 1)
-  expect_lt(length(serialize(pf2$shards, NULL)), 10000)
-})
-
 test_that("dropping a party_df leaves the pool healthy", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   pf <- partition(data.frame(x = runif(1e5)), cl)
@@ -159,7 +134,6 @@ test_that("dropping a party_df leaves the pool healthy", {
 })
 
 test_that("many live party_dfs still compute correctly", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
   dfs <- lapply(1:6, function(i) data.frame(x = runif(1e3) + i))

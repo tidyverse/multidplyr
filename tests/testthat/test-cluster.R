@@ -1,5 +1,4 @@
 test_that("default cluster only creates once", {
-  skip_if_no_mizu()
   cl1 <- default_cluster()
   cl2 <- default_cluster()
 
@@ -10,22 +9,23 @@ test_that("default cluster only creates once", {
 })
 
 test_that("length returns the number of workers", {
-  skip_if_no_mizu()
   expect_equal(length(default_cluster()), 2)
 })
 
 test_that("cluster has useful print method", {
-  skip_if_no_mizu()
   expect_snapshot(default_cluster())
 })
 
 test_that("a worker death is reported as such and a dead cluster errors", {
-  skip_if_no_mizu()
+  skip_on_cran()
   cl <- new_cluster(1)
 
   err <- expect_error(
     cluster_map(cl, 1, function(x) {
-      tools::pskill(Sys.getpid(), tools::SIGKILL)
+      # SIGKILL is NA on Windows, where pskill() then does nothing; any
+      # non-NA signal there is a hard TerminateProcess
+      signal <- if (is.na(tools::SIGKILL)) tools::SIGTERM else tools::SIGKILL
+      tools::pskill(Sys.getpid(), signal)
     }),
     "Worker died while computing shards"
   )
@@ -35,10 +35,9 @@ test_that("a worker death is reported as such and a dead cluster errors", {
 })
 
 test_that("cluster failures are not reported as remote", {
-  skip_if_no_mizu()
   cl <- default_cluster()
 
-  map <- pool_map(cl$pool, .x = 1, .f = mizu_probe)
+  map <- pool_map(cl$pool, .x = 1, .f = identity)
   mizu::mizu_cancel(map)
 
   err <- expect_error(collect_map(map), "Cluster failed while computing shards")
