@@ -18,7 +18,7 @@ Imports:
     dplyr (>= 1.0.0),
     magrittr,
     mizu (>= 0.1.1),
-    mori (>= 0.2.2),
+    mori (>= 0.3.0),
     rlang (>= 1.0.6),
     tibble,
     tidyselect,
