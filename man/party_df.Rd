@@ -25,6 +25,10 @@ can use this constructor if you have already computed the shards yourself
 (e.g. by reading one file per shard with \code{\link[=cluster_map]{cluster_map()}}). If not, start
 with \code{\link[=partition]{partition()}} instead.
 }
+\details{
+The shards are copied once into shared memory (via \code{\link[mori:share]{mori::share()}}), so
+the workers read them without a copy per verb.
+}
 \examples{
 # Read one file per shard on the workers, then bind them into a party_df
 \dontrun{

@@ -154,12 +154,13 @@ shard_call <- function(.data, .verb, dots, ...) {
     bindings = bindings
   )
   res <- collect_map(map)
+  shards <- Map(shard_restore, res, .data$shards)
   new_party_df(
     cl,
-    Map(shard_restore, res, .data$shards),
+    shards,
     groups = res[[1]]$groups,
     rowwise = res[[1]]$rowwise,
-    owners = shared_owners(.data$owners, bindings)
+    owners = result_owners(shards, .data$owners, .data$shards, bindings)
   )
 }
 
@@ -175,16 +176,6 @@ shard_restore <- function(res, shard) {
   attrib$row.names <- .row_names_info(res$data, 0L)
   attributes(cols) <- attrib
   cols
-}
-
-shard_result <- function(cluster, res, owners) {
-  new_party_df(
-    cluster,
-    lapply(res, `[[`, "data"),
-    groups = res[[1]]$groups,
-    rowwise = res[[1]]$rowwise,
-    owners = owners
-  )
 }
 
 shard_call_dual <- function(.verb, .x, .y, ...) {
@@ -217,10 +208,20 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
     args = list(...),
     bindings = bindings
   )
-  shard_result(
+  res <- collect_map(map)
+  shards <- lapply(res, `[[`, "data")
+  new_party_df(
     cl,
-    collect_map(map),
-    shared_owners(.x$owners, y_owners(.y), bindings)
+    shards,
+    groups = res[[1]]$groups,
+    rowwise = res[[1]]$rowwise,
+    owners = result_owners(
+      shards,
+      .x$owners,
+      .x$shards,
+      if (is_party_df(.y)) c(.y$owners, .y$shards) else list(.y),
+      bindings
+    )
   )
 }
 
@@ -241,16 +242,18 @@ shared_owners <- function(...) {
   owners[!duplicated(names(owners))]
 }
 
-y_owners <- function(y) {
-  if (is_party_df(y)) {
-    y$owners
-  } else if (has_list(y)) {
-    list(y)
-  }
+# Shards refer to a region by name only through their lists and through
+# columns that are themselves still shared
+result_owners <- function(shards, ...) {
+  if (any(vapply(shards, may_refer, logical(1)))) shared_owners(...) else list()
 }
 
-has_list <- function(x) {
-  is.list(x) && (!is.data.frame(x) || any(vapply(x, has_list, logical(1))))
+may_refer <- function(x) {
+  if (is.data.frame(x)) {
+    any(vapply(x, may_refer, logical(1)))
+  } else {
+    is.list(x) || mori::is_shared(x)
+  }
 }
 
 workers_alive <- function(pool) {

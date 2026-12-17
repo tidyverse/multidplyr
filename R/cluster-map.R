@@ -11,7 +11,8 @@
 #'   it needs from your session can be registered with [cluster_assign()] or
 #'   [cluster_copy()], and packages with [cluster_library()].
 #' @param ... Additional arguments passed to `.f`.
-#' @return A list of results in input order.
+#' @return A list of results in input order. The results are copied out of
+#'   shared memory, so they can be saved or sent to another process.
 #' @export
 #' @examples
 #' cl <- default_cluster()
@@ -32,5 +33,6 @@ cluster_map <- function(cluster, .x, .f, ...) {
     args = list(...),
     bindings = cluster_bindings(cluster)
   )
-  collect_map(map)
+  # Results still in shared memory would serialise as the name of their region
+  duplicate(collect_map(map))
 }

@@ -221,10 +221,27 @@ test_that("list elements outlive the shared object they came from", {
       inner_join(partition(df, cl), by = "g", copy = TRUE)
   )
 
+  expect_readable(party_df(cl, list(df)) %>% filter(g > 1))
+  expect_readable(party_df(cl, list(keys)) %>% summarise(l = list(g)))
+
   cluster_assign(cl, lookup = df$l)
   pf <- partition(keys, cl) %>% mutate(l = lookup[g])
   cluster_rm(cl, "lookup")
   expect_readable(pf)
+})
+
+test_that("party_df shares its shards and releases them when unused", {
+  cl <- default_cluster()
+  df <- tibble(g = c(1, 1, 2, 2), x = 1:4)
+  pf <- party_df(cl, list(df[1:2, ], df[3:4, ]))
+
+  expect_true(all(vapply(pf$shards, mori::is_shared, logical(1))))
+  expect_equal(collect(mutate(pf, y = x * 2L)), mutate(df, y = x * 2L))
+
+  expect_length(mutate(pf, y = x * 2L)$owners, 2)
+  expect_length(filter(pf, x > 1)$owners, 0)
+  expect_length(summarise(pf, l = list(x))$owners, 2)
+  expect_length(select(summarise(pf, l = list(x), n = n()), n)$owners, 0)
 })
 
 test_that("partition loads registered packages before slicing", {

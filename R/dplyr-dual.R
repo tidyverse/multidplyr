@@ -131,7 +131,13 @@ union_all.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
     shards,
     groups = x$groups,
     rowwise = x$rowwise,
-    owners = shared_owners(x$owners, y_owners(y))
+    owners = result_owners(
+      shards,
+      x$owners,
+      x$shards,
+      if (is_party_df(y)) y$owners,
+      y_shards
+    )
   )
 }
 

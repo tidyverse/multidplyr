@@ -56,3 +56,18 @@ test_that("registry packages are visible inside .f", {
     list("Hello World")
   )
 })
+
+test_that("results are copied out of shared memory", {
+  cl <- default_cluster()
+  cluster_assign(cl, big = runif(1e5))
+  on.exit(cluster_rm(cl, "big"))
+  # A result left in shared memory serialises as the name of its region
+  in_full <- function(x) length(serialize(x, NULL)) > 8e5
+
+  expect_true(in_full(cluster_map(cl, 1, function(i) runif(1e5))))
+  expect_true(in_full(cluster_map(cl, 1, function(i) {
+    data.frame(x = runif(1e5))
+  })))
+  expect_true(in_full(cluster_map(cl, 1, function(i) big)))
+  expect_true(in_full(cluster_map(cl, 1, function(i) list(big))))
+})

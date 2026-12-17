@@ -71,7 +71,7 @@ partition <- function(data, cluster, n_shards = NULL) {
     shards,
     groups,
     rowwise,
-    owners = shared_owners(if (has_list(data)) list(shared))
+    owners = result_owners(shards, list(shared))
   )
 }
 
@@ -119,6 +119,9 @@ greedy_bins <- function(counts, bin_rows) {
 #' can use this constructor if you have already computed the shards yourself
 #' (e.g. by reading one file per shard with [cluster_map()]). If not, start
 #' with [partition()] instead.
+#'
+#' The shards are copied once into shared memory (via [mori::share()]), so
+#' the workers read them without a copy per verb.
 #'
 #' @param cluster A cluster.
 #' @param shards A list of data frames, one per shard. All shards must have
@@ -184,7 +187,9 @@ party_df <- function(cluster, shards, groups = character()) {
     cli::cli_abort("All elements of {.arg shards} must be rowwise, or none.")
   }
 
-  shards <- unname(lapply(shards, dplyr::ungroup))
+  shards <- unname(lapply(shards, function(shard) {
+    mori::share(dplyr::ungroup(shard))
+  }))
   new_party_df(cluster, shards, groups, rowwise = is_rowwise[[1]])
 }
 
