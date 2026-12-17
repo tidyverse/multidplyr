@@ -117,9 +117,12 @@ union_all.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   y <- auto_copy(x, y, copy = copy)
   y_shards <- if (is_party_df(y)) y$shards else list(y)
 
-  x_ptype <- dplyr::bind_rows(lapply(x$shards, vctrs::vec_slice, integer()))
-  y_ptype <- dplyr::bind_rows(lapply(y_shards, vctrs::vec_slice, integer()))
-  ptype <- dplyr::union_all(x_ptype, y_ptype)
+  x_ptype <- shards_ptype(x$shards)
+  y_ptype <- shards_ptype(y_shards)
+  if (!identical(sort(names(x_ptype)), sort(names(y_ptype)))) {
+    dplyr::union_all(x_ptype, y_ptype)
+  }
+  ptype <- shards_ptype(c(x$shards, y_shards))
 
   shards <- if (length(x$groups) && !x$rowwise) {
     union_all_routed(x, y_shards, ptype)
@@ -131,6 +134,7 @@ union_all.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
     shards,
     groups = x$groups,
     rowwise = x$rowwise,
+    drop = x$drop,
     owners = result_owners(
       shards,
       x$owners,

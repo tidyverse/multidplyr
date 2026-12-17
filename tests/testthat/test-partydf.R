@@ -65,7 +65,7 @@ test_that("party_df validates its shards", {
     party_df(cl, list(group_by(tibble(g = 1), g), tibble(g = 1)))
     party_df(cl, list(group_by(tibble(g = 1), g)), groups = "x")
     party_df(cl, list(tibble(x = 1)), groups = "g")
-    party_df(cl, list(rowwise(tibble(x = 1)), tibble(x = 1)))
+    party_df(cl, list(dplyr::rowwise(tibble(x = 1)), tibble(x = 1)))
   })
 })
 
@@ -97,7 +97,7 @@ test_that("party_df drops the names of its shards", {
 test_that("party_df inherits rowwise from rowwise shards", {
   cl <- default_cluster()
 
-  pf <- party_df(cl, list(rowwise(tibble(a = 1:2, b = 2:1))))
+  pf <- party_df(cl, list(dplyr::rowwise(tibble(a = 1:2, b = 2:1))))
   expect_equal(pf %>% mutate(m = max(a, b)) %>% pull(m), c(2L, 2L))
 })
 
@@ -241,7 +241,7 @@ test_that("party_df shares its shards and releases them when unused", {
   expect_length(mutate(pf, y = x * 2L)$owners, 2)
   expect_length(filter(pf, x > 1)$owners, 0)
   expect_length(summarise(pf, l = list(x))$owners, 2)
-  expect_length(select(summarise(pf, l = list(x), n = n()), n)$owners, 0)
+  expect_length(select(summarise(pf, l = list(x), n = dplyr::n()), n)$owners, 0)
 })
 
 test_that("partition loads registered packages before slicing", {
@@ -267,7 +267,7 @@ test_that("collect restores grouping and rowwise metadata", {
   grouped <- group_by(tibble(g = c(1, 1, 2), x = 1:3), g)
   expect_equal(collect(partition(grouped, cl, n_shards = 2)), grouped)
 
-  rowwise <- rowwise(tibble(id = 1:4, x = 1:4), id)
+  rowwise <- dplyr::rowwise(tibble(id = 1:4, x = 1:4), id)
   expect_equal(collect(partition(rowwise, cl, n_shards = 2)), rowwise)
 })
 
@@ -279,7 +279,7 @@ test_that("head preserves grouping and rowwise metadata", {
   expect_equal(head(grouped), head(collect(grouped)))
   expect_equal(head(grouped, 0), head(collect(grouped), 0))
 
-  rowwise <- rowwise(tibble(id = 1:4, x = 1:4), id) %>%
+  rowwise <- dplyr::rowwise(tibble(id = 1:4, x = 1:4), id) %>%
     partition(cl, n_shards = 2)
   expect_equal(head(rowwise), head(collect(rowwise)))
   expect_equal(head(rowwise, 0), head(collect(rowwise), 0))
@@ -324,6 +324,90 @@ test_that("character-keyed grouped pipeline matches local", {
       mutate(y = x * 2) %>%
       summarise(m = mean(y)) %>%
       arrange(g)
+  )
+})
+
+test_that("head reconciles all-NA columns across shards", {
+  cl <- default_cluster()
+  pf <- party_df(cl, list(tibble(x = NA), tibble(x = "a")))
+
+  expect_equal(head(pf, 2), head(collect(pf), 2))
+  expect_equal(head(pf, 0), head(collect(pf), 0))
+})
+
+test_that("grouped shards keep their drop option", {
+  cl <- default_cluster()
+  df <- tibble(g = factor("a", levels = c("a", "b")))
+  grouped <- group_by(df, g, .drop = FALSE)
+  pf <- party_df(cl, list(grouped))
+
+  expect_equal(dplyr::group_data(collect(pf)), dplyr::group_data(grouped))
+  expect_equal(
+    collect(summarise(pf, n = dplyr::n())),
+    summarise(grouped, n = dplyr::n())
+  )
+  expect_equal(
+    collect(summarise(group_by(ungroup(pf), g), n = dplyr::n())),
+    summarise(group_by(ungroup(grouped), g), n = dplyr::n())
+  )
+})
+
+test_that("named groups do not rename columns", {
+  cl <- default_cluster()
+  pf <- party_df(
+    cl,
+    list(tibble(g = c(1, 1, 2), x = 1:3)),
+    groups = c(key = "g")
+  )
+
+  out <- collect(summarise(pf, n = dplyr::n()))
+  expect_named(out, c("g", "n"))
+  expect_equal(out$g, c(1, 2))
+})
+
+test_that("attributes keep registry values alive", {
+  cl <- new_cluster(1)
+  probe <- new_cluster(1)
+  cluster_assign(cl, big = 1:100)
+  on.exit(cluster_rm(cl, "big"))
+
+  pf <- partition(tibble(x = 1), cl, n_shards = 1) %>%
+    do({
+      attr(., "meta") <- big
+      .
+    })
+
+  cluster_rm(cl, "big")
+  gc()
+  expect_equal(
+    cluster_map(probe, pf$shards, function(shard) attr(shard, "meta")[1]),
+    list(1L)
+  )
+})
+
+test_that("collected environments leave shared memory", {
+  cl <- new_cluster(1)
+  probe <- new_cluster(1)
+  cluster_assign(cl, big = runif(100))
+  on.exit(cluster_rm(cl, "big"))
+
+  pf <- partition(tibble(x = 1), cl, n_shards = 1) %>%
+    mutate(
+      e = list({
+        e <- new.env()
+        e$big <- big
+        e
+      })
+    )
+  out <- collect(pf)
+
+  expect_false(mori::is_shared(out$e[[1]]$big))
+  rm(pf)
+  cluster_rm(cl, "big")
+  gc()
+  expect_equal(
+    cluster_map(probe, list(out$e[[1]]), function(e) length(e$big)),
+    list(100)
   )
 })
 

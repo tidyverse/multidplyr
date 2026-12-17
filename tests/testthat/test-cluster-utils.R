@@ -64,3 +64,43 @@ test_that("cluster_library makes package functions available in verbs", {
   pf <- partition(tibble(x = "hello world"), cl)
   expect_equal(collect(pf %>% mutate(y = toTitleCase(x)))$y, "Hello World")
 })
+
+test_that("cluster_assign snapshots environments", {
+  cl <- default_cluster()
+  e <- new.env()
+  e$x <- 1
+  cluster_assign(cl, e = e)
+  on.exit(cluster_rm(cl, "e"))
+
+  e$x <- 2
+  f <- function(i) e$x
+  environment(f) <- globalenv()
+  expect_equal(cluster_map(cl, 1, f), list(1))
+})
+
+test_that("cluster_assign snapshots closure environments", {
+  cl <- default_cluster()
+  f <- local({
+    x <- 1
+    function() x
+  })
+  cluster_assign(cl, f = f)
+  on.exit(cluster_rm(cl, "f"))
+
+  environment(f)$x <- 2
+  g <- function(i) f()
+  environment(g) <- globalenv()
+  expect_equal(cluster_map(cl, 1, g), list(1))
+})
+
+test_that("cluster_assign preserves lazy binding errors", {
+  cl <- default_cluster()
+  e <- new.env()
+  delayedAssign("x", stop("boom"), assign.env = e)
+  cluster_assign(cl, e = e)
+  on.exit(cluster_rm(cl, "e"))
+
+  f <- function(i) tryCatch(e$x, error = conditionMessage)
+  environment(f) <- globalenv()
+  expect_equal(cluster_map(cl, 1, f), list("boom"))
+})

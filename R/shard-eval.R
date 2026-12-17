@@ -59,6 +59,7 @@ shard_eval <- function(
   shards,
   groups,
   rowwise,
+  drop,
   verb,
   quos,
   args,
@@ -69,7 +70,7 @@ shard_eval <- function(
   if (rowwise) {
     df <- dplyr::rowwise(df, dplyr::all_of(groups))
   } else if (length(groups)) {
-    df <- dplyr::group_by(df, !!!rlang::syms(groups))
+    df <- dplyr::group_by(df, !!!rlang::syms(groups), .drop = drop)
   }
   out <- rlang::with_bindings(
     rlang::eval_bare(rlang::call2(verb, df, !!!quos, !!!args, .ns = "dplyr")),
@@ -95,7 +96,8 @@ shard_eval <- function(
     names = names(data),
     carried = carried,
     groups = dplyr::group_vars(out),
-    rowwise = inherits(out, "rowwise_df")
+    rowwise = inherits(out, "rowwise_df"),
+    drop = dplyr::group_by_drop_default(out)
   )
 }
 
@@ -105,6 +107,7 @@ shard_eval_dual <- function(
   ys,
   groups,
   rowwise,
+  drop,
   verb,
   args,
   bindings
@@ -113,7 +116,7 @@ shard_eval_dual <- function(
   if (rowwise) {
     x <- dplyr::rowwise(x, dplyr::all_of(groups))
   } else if (length(groups)) {
-    x <- dplyr::group_by(x, !!!rlang::syms(groups))
+    x <- dplyr::group_by(x, !!!rlang::syms(groups), .drop = drop)
   }
   y <- if (is.data.frame(ys)) ys else ys[[i]]
   out <- rlang::with_bindings(
@@ -124,7 +127,8 @@ shard_eval_dual <- function(
   list(
     data = dplyr::ungroup(out),
     groups = dplyr::group_vars(out),
-    rowwise = inherits(out, "rowwise_df")
+    rowwise = inherits(out, "rowwise_df"),
+    drop = dplyr::group_by_drop_default(out)
   )
 }
 
@@ -148,6 +152,7 @@ shard_call <- function(.data, .verb, dots, ...) {
     shards = .data$shards,
     groups = .data$groups,
     rowwise = .data$rowwise,
+    drop = .data$drop,
     verb = .verb,
     quos = dots,
     args = list(...),
@@ -160,6 +165,7 @@ shard_call <- function(.data, .verb, dots, ...) {
     shards,
     groups = res[[1]]$groups,
     rowwise = res[[1]]$rowwise,
+    drop = res[[1]]$drop,
     owners = result_owners(shards, .data$owners, .data$shards, bindings)
   )
 }
@@ -204,6 +210,7 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
     ys = ys,
     groups = .x$groups,
     rowwise = .x$rowwise,
+    drop = .x$drop,
     verb = .verb,
     args = list(...),
     bindings = bindings
@@ -215,6 +222,7 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
     shards,
     groups = res[[1]]$groups,
     rowwise = res[[1]]$rowwise,
+    drop = res[[1]]$drop,
     owners = result_owners(
       shards,
       .x$owners,
@@ -231,7 +239,9 @@ host_call_dual <- function(.verb, .x, .y, ...) {
   out <- rlang::eval_bare(rlang::call2(.verb, x, y, ..., .ns = "dplyr"))
 
   # share() would store list elements still in shared memory by reference
-  partition(unshare(out), .x$cluster, n_shards = length(.x$shards))
+  result <- partition(unshare(out), .x$cluster, n_shards = length(.x$shards))
+  result$drop <- dplyr::group_by_drop_default(out)
+  result
 }
 
 # mori unlinks a region when the object share() returned is collected, even
@@ -242,13 +252,18 @@ shared_owners <- function(...) {
   owners[!duplicated(names(owners))]
 }
 
-# Shards refer to a region by name only through their lists and through
-# columns that are themselves still shared
+# Shards can retain by-name references in lists, attributes, and shared columns
 result_owners <- function(shards, ...) {
   if (any(vapply(shards, may_refer, logical(1)))) shared_owners(...) else list()
 }
 
 may_refer <- function(x) {
+  if (is.environment(x) || is.function(x)) {
+    return(TRUE)
+  }
+  if (any(vapply(attributes(x), may_refer, logical(1)))) {
+    return(TRUE)
+  }
   if (is.data.frame(x)) {
     any(vapply(x, may_refer, logical(1)))
   } else {

@@ -71,3 +71,34 @@ test_that("results are copied out of shared memory", {
   expect_true(in_full(cluster_map(cl, 1, function(i) big)))
   expect_true(in_full(cluster_map(cl, 1, function(i) list(big))))
 })
+
+test_that("environment results leave shared memory", {
+  cl <- default_cluster()
+  probe <- new_cluster(1)
+  cluster_assign(cl, big = runif(100))
+  on.exit(cluster_rm(cl, "big"))
+
+  out <- cluster_map(cl, 1, function(i) {
+    e <- new.env()
+    e$x <- big
+    e
+  })[[1]]
+
+  closure <- cluster_map(cl, 1, function(i) {
+    x <- big
+    function() x
+  })[[1]]
+
+  expect_false(mori::is_shared(out$x))
+  expect_false(mori::is_shared(environment(closure)$x))
+  cluster_rm(cl, "big")
+  gc()
+  expect_equal(
+    cluster_map(probe, list(out), function(e) length(e$x)),
+    list(100)
+  )
+  expect_equal(
+    cluster_map(probe, list(closure), function(f) length(f())),
+    list(100)
+  )
+})

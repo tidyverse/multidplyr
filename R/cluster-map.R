@@ -34,5 +34,5 @@ cluster_map <- function(cluster, .x, .f, ...) {
     bindings = cluster_bindings(cluster)
   )
   # Results still in shared memory would serialise as the name of their region
-  duplicate(collect_map(map))
+  unshare(collect_map(map))
 }

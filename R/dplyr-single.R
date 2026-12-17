@@ -12,8 +12,13 @@ filter.multidplyr_party_df <- function(.data, ...) {
 
 #' @importFrom dplyr group_by
 #' @export
-group_by.multidplyr_party_df <- function(.data, ..., .add = FALSE) {
-  shard_call(.data, "group_by", enquos(...), .add = .add)
+group_by.multidplyr_party_df <- function(
+  .data,
+  ...,
+  .add = FALSE,
+  .drop = .data$drop
+) {
+  shard_call(.data, "group_by", enquos(...), .add = .add, .drop = .drop)
 }
 
 #' @importFrom dplyr mutate

@@ -215,6 +215,18 @@ test_that("joining party_dfs needs matching shard counts", {
   expect_snapshot(error = TRUE, inner_join(pf1, pf2, by = "x"))
 })
 
+test_that("union_all treats all-NA columns as unspecified", {
+  cl <- default_cluster()
+  x <- tibble(x = NA)
+  y <- tibble(x = "a")
+  pf <- partition(x, cl, n_shards = 1)
+
+  expect_equal(
+    collect(union_all(pf, y, copy = TRUE)),
+    union_all(x, y)
+  )
+})
+
 test_that("union_all loads registered packages before slicing", {
   skip_if_not_installed("lubridate")
   cl <- new_cluster(1)

@@ -124,6 +124,19 @@ test_that("grouping options and metadata survive shard evaluation", {
   )
 })
 
+test_that("grouping drop option survives subsequent verbs", {
+  cl <- default_cluster()
+  df <- tibble(g = factor("a", levels = c("a", "b")))
+
+  pf <- partition(df, cl, n_shards = 1) %>%
+    group_by(g, .drop = FALSE)
+
+  expect_equal(
+    collect(summarise(pf, n = dplyr::n())),
+    summarise(group_by(df, g, .drop = FALSE), n = dplyr::n())
+  )
+})
+
 test_that("rowwise data stays rowwise across verbs", {
   cl <- default_cluster()
   df <- tibble(a = 1:10, b = 10:1)

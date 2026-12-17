@@ -171,6 +171,7 @@ party_df <- function(cluster, shards, groups = character()) {
       "{.arg groups} must be a character vector of unique column names."
     )
   }
+  groups <- unname(groups)
   if (length(groups) == 0L) {
     groups <- shard_groups
   } else if (length(shard_groups) > 0L && !identical(shard_groups, groups)) {
@@ -187,10 +188,17 @@ party_df <- function(cluster, shards, groups = character()) {
     cli::cli_abort("All elements of {.arg shards} must be rowwise, or none.")
   }
 
+  drop <- dplyr::group_by_drop_default(shards[[1]])
   shards <- unname(lapply(shards, function(shard) {
     mori::share(dplyr::ungroup(shard))
   }))
-  new_party_df(cluster, shards, groups, rowwise = is_rowwise[[1]])
+  new_party_df(
+    cluster,
+    shards,
+    groups,
+    rowwise = is_rowwise[[1]],
+    drop = drop
+  )
 }
 
 new_party_df <- function(
@@ -198,6 +206,7 @@ new_party_df <- function(
   shards,
   groups = character(),
   rowwise = FALSE,
+  drop = TRUE,
   owners = list()
 ) {
   stopifnot(is_cluster(cluster))
@@ -207,6 +216,7 @@ new_party_df <- function(
       shards = shards,
       groups = groups,
       rowwise = rowwise,
+      drop = drop,
       owners = owners
     ),
     class = "multidplyr_party_df"
@@ -254,7 +264,7 @@ head_rows <- function(x, n) {
   if (n < 0L) {
     n <- max(sum(shard_rows(x)) + n, 0L)
   }
-  ptype <- vctrs::vec_slice(x$shards[[1]], integer())
+  ptype <- shards_ptype(x$shards)
   if (n == 0L) {
     return(ptype)
   }
@@ -277,22 +287,117 @@ head_rows <- function(x, n) {
   dplyr::bind_rows(ptype, pieces)
 }
 
+shards_ptype <- function(shards) {
+  vctrs::vec_ptype_common(!!!shards)
+}
+
 bind_shards <- function(x) {
   regroup(dplyr::bind_rows(x$shards), x)
 }
 
-# Elements of list-columns can still be mori-shared, and `saveRDS()` would
-# write those by name only
+# Shared values can occur in list-columns, environments, and attributes;
+# serialising them would write only the name of their shared-memory region
 unshare <- function(x) {
-  if (!is.list(x)) {
+  unshare_impl(x, new.env(parent = emptyenv()))
+}
+
+unshare_attributes <- function(x, seen) {
+  out <- attributes(x)
+  out[] <- lapply(out, unshare_impl, seen = seen)
+  out
+}
+
+unshare_lazy_binding <- function(name, x, seen) {
+  result <- tryCatch(
+    list(value = get(name, x, inherits = FALSE)),
+    error = function(e) list(error = e)
+  )
+  if (!is.null(result$error)) {
+    if (grepl("^Obsolete data mask\\.", conditionMessage(result$error))) {
+      return(list(value = NULL))
+    }
+    return(result)
+  }
+  list(value = unshare_impl(result$value, seen))
+}
+
+unshare_impl <- function(x, seen) {
+  if (is.null(x)) {
+    return(NULL)
+  }
+  if (is.environment(x)) {
+    return(unshare_env(x, seen))
+  }
+  if (is.function(x)) {
+    out <- duplicate(x)
+    if (!is.null(environment(x))) {
+      environment(out) <- unshare_impl(environment(x), seen)
+    }
+    attributes(out) <- unshare_attributes(x, seen)
+    return(out)
+  }
+  if (is.data.frame(x)) {
+    out <- unclass(x)
+    out[] <- lapply(out, unshare_impl, seen = seen)
+    oldClass(out) <- oldClass(x)
+    attributes(out) <- unshare_attributes(x, seen)
+    return(out)
+  }
+  if (is.list(x)) {
+    out <- unclass(duplicate(x))
+    out[] <- lapply(out, unshare_impl, seen = seen)
+    oldClass(out) <- oldClass(x)
+    attributes(out) <- unshare_attributes(x, seen)
+    return(out)
+  }
+
+  out <- if (mori::is_shared(x)) duplicate(x) else x
+  attributes(out) <- unshare_attributes(x, seen)
+  out
+}
+
+unshare_env <- function(x, seen) {
+  if (
+    identical(x, globalenv()) ||
+      identical(x, baseenv()) ||
+      identical(x, emptyenv()) ||
+      isNamespace(x) ||
+      startsWith(environmentName(x), "package:") ||
+      startsWith(environmentName(x), "imports:")
+  ) {
     return(x)
   }
-  if (!is.data.frame(x)) {
-    return(duplicate(x))
+
+  address <- rlang::obj_address(x)
+  if (exists(address, seen, inherits = FALSE)) {
+    return(get(address, seen, inherits = FALSE))
   }
-  out <- unclass(x)
-  out[] <- lapply(out, unshare)
-  oldClass(out) <- oldClass(x)
+
+  out <- rlang::env_clone(x, parent = emptyenv())
+  assign(address, out, seen)
+  parent.env(out) <- unshare_impl(parent.env(x), seen)
+  attributes(out) <- unshare_attributes(x, seen)
+  for (name in ls(x, all.names = TRUE)) {
+    if (bindingIsActive(name, x)) {
+      binding <- unshare_impl(activeBindingFunction(name, x), seen)
+      makeActiveBinding(name, binding, out)
+    } else {
+      result <- if (rlang::env_binding_are_lazy(x, name)) {
+        unshare_lazy_binding(name, x, seen)
+      } else {
+        list(value = unshare_impl(get(name, x, inherits = FALSE), seen))
+      }
+      if (is.null(result$error)) {
+        assign(name, result$value, out)
+      }
+    }
+    if (bindingIsLocked(name, x)) {
+      lockBinding(name, out)
+    }
+  }
+  if (environmentIsLocked(x)) {
+    lockEnvironment(out)
+  }
   out
 }
 
@@ -300,7 +405,7 @@ regroup <- function(data, x) {
   if (x$rowwise) {
     dplyr::rowwise(data, dplyr::all_of(x$groups))
   } else if (length(x$groups)) {
-    dplyr::grouped_df(data, x$groups)
+    dplyr::grouped_df(data, x$groups, drop = x$drop)
   } else {
     data
   }
@@ -368,5 +473,11 @@ ungroup.multidplyr_party_df <- function(x, ...) {
     )
     groups <- setdiff(x$groups, names(drop))
   }
-  new_party_df(x$cluster, x$shards, groups, owners = x$owners)
+  new_party_df(
+    x$cluster,
+    x$shards,
+    groups,
+    drop = length(groups) == 0L || x$drop,
+    owners = x$owners
+  )
 }
