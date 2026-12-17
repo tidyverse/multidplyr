@@ -63,6 +63,32 @@ test_that("verbs keep the class of the data when no column is new", {
   expect_identical(collect(filter(out, x > 3)), df[0, c("x", "g")])
 })
 
+test_that("verbs keep a class whose reconstruct method needs a carried column", {
+  cl <- new_cluster(1)
+  cluster_map(cl, 1, function(i) {
+    registerS3method(
+      "dplyr_reconstruct",
+      "keyed_df",
+      function(data, template) {
+        if ("key" %in% names(data)) {
+          class(data) <- class(template)
+        }
+        data
+      },
+      envir = asNamespace("dplyr")
+    )
+  })
+  df <- structure(
+    data.frame(key = 1:4, x = 4:1),
+    class = c("keyed_df", "data.frame")
+  )
+  pf <- partition(df, cl)
+
+  for (out in list(mutate(pf, y = x * 2), rename(pf, z = x), select(pf, x))) {
+    expect_s3_class(out$shards[[1]], "keyed_df")
+  }
+})
+
 test_that("verbs keep row names", {
   pf <- partition(mtcars, default_cluster())
 

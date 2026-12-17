@@ -193,6 +193,40 @@ test_that("results leave no list elements in shared memory", {
   expect_equal(collect(joined), df)
 })
 
+test_that("list elements outlive the shared object they came from", {
+  cl <- default_cluster()
+  other <- new_cluster(1)
+  # A process that has never mapped the regions has to open them by name
+  probe <- new_cluster(1)
+  expect_readable <- function(pf) {
+    force(pf)
+    gc()
+    expect_equal(
+      unlist(cluster_map(probe, pf$shards, function(shard) lengths(shard$l))),
+      lengths(pull(pf, l))
+    )
+  }
+  df <- tibble(g = 1:4, l = lapply(1:4, seq_len))
+  keys <- tibble(g = 1:4)
+
+  expect_readable(partition(df, cl))
+  expect_readable(partition(df, cl) %>% filter(g > 1))
+  expect_readable(partition(keys, cl) %>% left_join(df, by = "g", copy = TRUE))
+  expect_readable(partition(keys, cl) %>% full_join(df, by = "g", copy = TRUE))
+  expect_readable(
+    partition(group_by(df, g), cl) %>% union_all(df, copy = TRUE)
+  )
+  expect_readable(
+    partition(keys, other) %>%
+      inner_join(partition(df, cl), by = "g", copy = TRUE)
+  )
+
+  cluster_assign(cl, lookup = df$l)
+  pf <- partition(keys, cl) %>% mutate(l = lookup[g])
+  cluster_rm(cl, "lookup")
+  expect_readable(pf)
+})
+
 test_that("partition loads registered packages before slicing", {
   skip_if_not_installed("lubridate")
   cl <- new_cluster(1)

@@ -83,12 +83,15 @@ shard_eval <- function(
     vapply(data, rlang::obj_address, character(1)),
     vapply(shard, rlang::obj_address, character(1))
   )
-  fresh <- vctrs::new_data_frame(
-    unclass(data)[is.na(carried)],
-    row.names = .row_names_info(data, 0L)
-  )
+  # No dplyr_reconstruct(): a method can need a carried column (sf). The
+  # attributes ride on the frame, as sent alone they can arrive as views
+  fresh <- unclass(data)[is.na(carried)]
+  attrib <- attributes(data)
+  attrib$names <- names(fresh)
+  attrib$row.names <- .row_names_info(data, 0L)
+  attributes(fresh) <- attrib
   list(
-    data = dplyr::dplyr_reconstruct(fresh, data),
+    data = fresh,
     names = names(data),
     carried = carried,
     groups = dplyr::group_vars(out),
@@ -137,6 +140,7 @@ cluster_map_eval <- function(x, f, args, bindings) {
 
 shard_call <- function(.data, .verb, dots, ...) {
   cl <- .data$cluster
+  bindings <- cluster_bindings(cl)
   map <- pool_map(
     cl,
     .x = seq_along(.data$shards),
@@ -147,14 +151,15 @@ shard_call <- function(.data, .verb, dots, ...) {
     verb = .verb,
     quos = dots,
     args = list(...),
-    bindings = cluster_bindings(cl)
+    bindings = bindings
   )
   res <- collect_map(map)
   new_party_df(
     cl,
     Map(shard_restore, res, .data$shards),
     groups = res[[1]]$groups,
-    rowwise = res[[1]]$rowwise
+    rowwise = res[[1]]$rowwise,
+    owners = shared_owners(.data$owners, bindings)
   )
 }
 
@@ -165,19 +170,20 @@ shard_restore <- function(res, shard) {
   cols[!fresh] <- unclass(shard)[res$carried[!fresh]]
   # c() copies the names out of shared memory: a view as the names attribute
   # makes mizu serialise every later result of the shard
-  names(cols) <- c(res$names)
-  dplyr::dplyr_reconstruct(
-    vctrs::new_data_frame(cols, row.names = .row_names_info(res$data, 0L)),
-    res$data
-  )
+  attrib <- attributes(res$data)
+  attrib$names <- c(res$names)
+  attrib$row.names <- .row_names_info(res$data, 0L)
+  attributes(cols) <- attrib
+  cols
 }
 
-shard_result <- function(cluster, res) {
+shard_result <- function(cluster, res, owners) {
   new_party_df(
     cluster,
     lapply(res, `[[`, "data"),
     groups = res[[1]]$groups,
-    rowwise = res[[1]]$rowwise
+    rowwise = res[[1]]$rowwise,
+    owners = owners
   )
 }
 
@@ -198,6 +204,7 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
     ys <- .y
   }
 
+  bindings <- cluster_bindings(cl)
   map <- pool_map(
     cl,
     .x = seq_along(.x$shards),
@@ -208,9 +215,13 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
     rowwise = .x$rowwise,
     verb = .verb,
     args = list(...),
-    bindings = cluster_bindings(cl)
+    bindings = bindings
   )
-  shard_result(cl, collect_map(map))
+  shard_result(
+    cl,
+    collect_map(map),
+    shared_owners(.x$owners, y_owners(.y), bindings)
+  )
 }
 
 host_call_dual <- function(.verb, .x, .y, ...) {
@@ -218,7 +229,28 @@ host_call_dual <- function(.verb, .x, .y, ...) {
   y <- if (is_party_df(.y)) bind_shards(.y) else .y
   out <- rlang::eval_bare(rlang::call2(.verb, x, y, ..., .ns = "dplyr"))
 
-  partition(out, .x$cluster, n_shards = length(.x$shards))
+  # share() would store list elements still in shared memory by reference
+  partition(unshare(out), .x$cluster, n_shards = length(.x$shards))
+}
+
+# mori unlinks a region when the object share() returned is collected, even
+# while list elements read back from the workers still refer to it by name
+shared_owners <- function(...) {
+  owners <- Filter(mori::is_shared, c(list(), ...))
+  names(owners) <- vapply(owners, mori::shared_name, character(1))
+  owners[!duplicated(names(owners))]
+}
+
+y_owners <- function(y) {
+  if (is_party_df(y)) {
+    y$owners
+  } else if (has_list(y)) {
+    list(y)
+  }
+}
+
+has_list <- function(x) {
+  is.list(x) && (!is.data.frame(x) || any(vapply(x, has_list, logical(1))))
 }
 
 workers_alive <- function(pool) {

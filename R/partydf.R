@@ -8,8 +8,8 @@
 #' The data is copied once into shared memory (via [mori::share()]) and
 #' sliced into shards in parallel on the workers, so it is never copied per
 #' worker. The shared copy is released once the shards have been created,
-#' unless the data has list-columns: their elements stay in shared memory for
-#' as long as a `party_df` refers to them.
+#' unless the data has list-columns: it then stays in shared memory for as
+#' long as the `party_df`, or one derived from it, exists.
 #'
 #' Because the workers do the slicing, a column whose class comes from a
 #' package (e.g. an sf geometry or a lubridate period) needs that package on
@@ -66,7 +66,13 @@ partition <- function(data, cluster, n_shards = NULL) {
   )
   shards <- collect_sliced(map)
 
-  new_party_df(cluster, shards, groups, rowwise)
+  new_party_df(
+    cluster,
+    shards,
+    groups,
+    rowwise,
+    owners = shared_owners(if (has_list(data)) list(shared))
+  )
 }
 
 # Row-index assignment only: a list of integer vectors, one per shard
@@ -186,7 +192,8 @@ new_party_df <- function(
   cluster,
   shards,
   groups = character(),
-  rowwise = FALSE
+  rowwise = FALSE,
+  owners = list()
 ) {
   stopifnot(is_cluster(cluster))
   structure(
@@ -194,7 +201,8 @@ new_party_df <- function(
       cluster = cluster,
       shards = shards,
       groups = groups,
-      rowwise = rowwise
+      rowwise = rowwise,
+      owners = owners
     ),
     class = "multidplyr_party_df"
   )
@@ -355,5 +363,5 @@ ungroup.multidplyr_party_df <- function(x, ...) {
     )
     groups <- setdiff(x$groups, names(drop))
   }
-  new_party_df(x$cluster, x$shards, groups)
+  new_party_df(x$cluster, x$shards, groups, owners = x$owners)
 }

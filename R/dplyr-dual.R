@@ -10,7 +10,7 @@ auto_copy.multidplyr_party_df <- function(x, y, copy = FALSE, ...) {
   # Only reached when `y` is not a same-cluster party_df and `copy = TRUE`
   # (dplyr's auto_copy() front-end checks both first)
   if (is_party_df(y)) {
-    y <- bind_shards(y)
+    y <- collect(y)
   }
   if (!is.data.frame(y)) {
     cli::cli_abort(
@@ -126,7 +126,13 @@ union_all.multidplyr_party_df <- function(x, y, ..., copy = FALSE) {
   } else {
     union_all_appended(x, y_shards, ptype)
   }
-  new_party_df(x$cluster, shards, groups = x$groups, rowwise = x$rowwise)
+  new_party_df(
+    x$cluster,
+    shards,
+    groups = x$groups,
+    rowwise = x$rowwise,
+    owners = shared_owners(x$owners, y_owners(y))
+  )
 }
 
 matches_ptype <- function(shards, ptype) {
