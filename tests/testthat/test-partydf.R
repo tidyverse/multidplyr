@@ -1,79 +1,433 @@
-test_that("can construct and print partydf", {
-  withr::local_options(lifecycle_verbosity = "quiet")
-
-  cl <- default_cluster()
-  cl <- cluster_assign(cl, x = data.frame(y = 1:10))
-
-  df <- party_df(cl, "x")
-  on.exit(cluster_rm(cl, "x"))
-
-  expect_s3_class(df, "multidplyr_party_df")
-  expect_true(is_party_df(df))
-  expect_equal(df$cluster, cl)
-
-  expect_snapshot(df)
-  expect_snapshot(group_by(df, y))
-})
-
-test_that("name must be data frame with same names", {
-  cl <- default_cluster()
-  expect_snapshot(error = TRUE, party_df(cl, "x"))
-
-  cluster_assign(cl, x = 1)
-  on.exit(cluster_rm(cl, "x"))
-  expect_snapshot(error = TRUE, party_df(cl, "x"))
-
-  cluster_assign_each(cl, x = list(tibble(x = 1), tibble(y = 2)))
-  expect_snapshot(error = TRUE, party_df(cl, "x"))
-})
-
-test_that("can automatically delete on gc() + cluster_call()", {
-  cl <- default_cluster()
-  cl <- cluster_assign(cl, x = data.frame(y = 1:10))
-
-  df <- party_df(cl, "x", auto_rm = TRUE)
-  rm(df)
-  gc()
-  expect_equal(cluster_call(cl, exists("x")), list(FALSE, FALSE))
-})
-
-# partitioning ------------------------------------------------------------
-
 test_that("can partition and re-collect", {
   cl <- default_cluster()
 
-  df1 <- tibble::tibble(x = 1:2)
+  df1 <- tibble::tibble(x = 1:10, y = letters[1:10])
   df2 <- partition(df1, cl)
 
   expect_s3_class(df2, "multidplyr_party_df")
   expect_equal(df2$cluster, cl)
 
+  # contiguous shards preserve row order
   expect_equal(collect(df2), df1)
   expect_equal(pull(df2, x), df1$x)
 })
 
-test_that("can partition by group", {
+test_that("groups stay within a single shard", {
   cl <- default_cluster()
-  df1 <- tibble(x = c(rep(1, 2), rep(2, 1), rep(3, 1)))
-  df2 <- df1 %>% group_by(x) %>% partition(cl)
 
-  dfs <- cluster_call(cl, !!df2$name)
+  df1 <- tibble(g = rep(1:3, c(2, 1, 1)), x = 1:4)
+  pf <- df1 %>% group_by(g) %>% partition(cl)
+
+  expect_equal(length(unique(unlist(lapply(pf$shards, function(s) s$g)))), 3)
   expect_equal(
-    dfs,
-    list(
-      group_by(tibble(x = c(1, 1)), x),
-      group_by(tibble(x = c(2, 3)), x)
-    )
+    collect(pf %>% summarise(m = mean(x))) %>% arrange(g),
+    df1 %>% group_by(g) %>% summarise(m = mean(x)) %>% arrange(g)
   )
 })
 
-test_that("reduce cluster size if needed", {
+test_that("n_shards controls the shard count", {
   cl <- default_cluster()
-  df1 <- tibble(x = c(rep(1, 2)))
-  expect_message(
-    df2 <- df1 %>% group_by(x) %>% partition(cl),
-    "partial cluster"
+  df <- tibble(x = 1:100)
+
+  expect_equal(length(partition(df, cl)$shards), 4 * length(cl))
+  expect_equal(length(partition(df, cl, n_shards = 3)$shards), 3)
+  expect_equal(length(partition(df, cl, n_shards = 1)$shards), 1)
+  expect_equal(length(partition(df, cl, n_shards = 200)$shards), 100)
+  expect_snapshot(partition(df, cl, n_shards = 0), error = TRUE)
+})
+
+test_that("n_shards must be a positive whole number", {
+  cl <- default_cluster()
+  df <- tibble(x = 1:3)
+
+  expect_error(partition(df, cl, n_shards = 1.9), "positive whole number")
+  expect_error(partition(df, cl, n_shards = NA_real_), "positive whole number")
+  expect_error(partition(df, cl, n_shards = NaN), "positive whole number")
+  expect_error(partition(df, cl, n_shards = Inf), "positive whole number")
+  expect_error(partition(df, cl, n_shards = 3e9), "positive whole number")
+})
+
+test_that("zero-row frames keep their columns", {
+  cl <- default_cluster()
+  df <- tibble(x = integer(), y = character())
+
+  pf <- partition(df, cl)
+  expect_equal(dim(pf), c(0, 2))
+  expect_equal(names(collect(pf)), c("x", "y"))
+})
+
+test_that("party_df validates its shards", {
+  cl <- default_cluster()
+
+  expect_snapshot(error = TRUE, {
+    party_df(cl, list(1))
+    party_df(cl, list(tibble(x = 1), tibble(y = 1)))
+    party_df(cl, list(group_by(tibble(g = 1), g), tibble(g = 1)))
+    party_df(cl, list(group_by(tibble(g = 1), g)), groups = "x")
+    party_df(cl, list(tibble(x = 1)), groups = "g")
+    party_df(cl, list(dplyr::rowwise(tibble(x = 1)), tibble(x = 1)))
+  })
+})
+
+test_that("party_df validates groups", {
+  cl <- default_cluster()
+  shards <- list(tibble(g = 1, x = 2))
+
+  expect_error(
+    party_df(cl, shards, groups = c("g", "g")),
+    "character vector of unique column names"
+  )
+  expect_error(
+    party_df(cl, shards, groups = factor("g")),
+    "character vector of unique column names"
+  )
+  expect_equal(group_vars(party_df(cl, shards, groups = NULL)), character())
+})
+
+test_that("party_df drops the names of its shards", {
+  cl <- default_cluster()
+
+  shards <- cluster_map(cl, c(a = 1L, b = 2L), function(i) {
+    data.frame(x = rep(i, 2))
+  })
+  pf <- party_df(cl, shards)
+  expect_equal(pull(pf, x), c(1L, 1L, 2L, 2L))
+})
+
+test_that("party_df inherits rowwise from rowwise shards", {
+  cl <- default_cluster()
+
+  pf <- party_df(cl, list(dplyr::rowwise(tibble(a = 1:2, b = 2:1))))
+  expect_equal(pf %>% mutate(m = max(a, b)) %>% pull(m), c(2L, 2L))
+})
+
+test_that("party_df inherits grouping from grouped shards", {
+  cl <- default_cluster()
+
+  pf <- party_df(cl, list(group_by(tibble(g = 1, x = 1), g)))
+  expect_equal(group_vars(pf), "g")
+})
+
+test_that("metadata is computed locally", {
+  cl <- default_cluster()
+
+  pf <- partition(tibble(x = 1:10, y = 2), cl)
+  expect_equal(dim(pf), c(10, 2))
+  expect_equal(as.character(tbl_vars(pf)), c("x", "y"))
+  expect_equal(as.data.frame(pf), data.frame(x = 1:10, y = rep(2, 10)))
+
+  pf2 <- pf %>% group_by(x)
+  expect_equal(group_vars(pf2), "x")
+  expect_equal(group_vars(ungroup(pf2)), character())
+  expect_equal(group_vars(ungroup(pf %>% group_by(x, y), y)), "x")
+  expect_error(ungroup(pf, x), class = "rlib_error_dots_nonempty")
+})
+
+test_that("ungroup ignores columns that are not grouping variables", {
+  cl <- default_cluster()
+  pf <- partition(tibble(x = 1:10, y = 2), cl) %>% group_by(x)
+
+  expect_equal(group_vars(ungroup(pf, y)), "x")
+  expect_error(ungroup(pf, z), class = "vctrs_error_subscript_oob")
+  expect_snapshot(ungroup(pf, new = x), error = TRUE)
+})
+
+test_that("head slices shards before binding", {
+  cl <- default_cluster()
+  df <- tibble(x = 1:100)
+
+  pf <- partition(df, cl)
+  expect_equal(head(pf), head(df))
+  expect_equal(head(pf, 0), head(df, 0))
+  expect_equal(head(pf, 15), head(df, 15))
+  expect_equal(head(pf, 200), df)
+  expect_equal(head(pf, -15), head(df, -15))
+  expect_equal(head(pf, -200), head(df, -200))
+})
+
+test_that("head and print keep the columns when every shard is empty", {
+  cl <- default_cluster()
+  df <- tibble(g = c("a", "b", "a"), x = 1:3)
+
+  pf <- partition(df, cl) %>% filter(x > 3)
+  expect_equal(head(pf), df[0, ])
+  expect_output(
+    suppressWarnings(print(pf)),
+    "# A data frame: 0 x 2",
+    fixed = TRUE
   )
 
-  expect_equal(length(df2$cluster), 1)
+  grouped <- partition(group_by(df, g), cl) %>% filter(x > 3)
+  expect_equal(head(grouped), group_by(df[0, ], g))
+})
+
+test_that("results leave no list elements in shared memory", {
+  cl <- default_cluster()
+  any_shared <- function(x) {
+    mori::is_shared(x) || (is.list(x) && any(vapply(x, any_shared, logical(1))))
+  }
+  df <- tibble(
+    g = 1:8,
+    l = lapply(1:8, function(i) c(i, 0.5)),
+    d = tibble(m = as.list(letters[1:8]))
+  )
+  pf <- partition(df, cl, n_shards = 2)
+  expect_true(any_shared(pf$shards))
+
+  expect_false(any_shared(collect(pf)))
+  expect_equal(collect(pf), df)
+  expect_false(any_shared(as.data.frame(pf)))
+  expect_false(any_shared(head(pf)))
+  expect_false(any_shared(pull(pf, l)))
+  expect_false(any_shared(pull(pf, d)))
+  expect_false(any_shared(collect(group_by(pf, g))))
+
+  wrapped <- pf %>% mutate(w = lapply(l, list))
+  expect_true(any_shared(wrapped$shards))
+  expect_false(any_shared(collect(wrapped)))
+
+  joined <- partition(tibble(g = 1:8), cl) %>%
+    left_join(df, by = "g", copy = TRUE)
+  expect_true(any_shared(joined$shards))
+  expect_false(any_shared(collect(joined)))
+  expect_equal(collect(joined), df)
+})
+
+test_that("list elements outlive the shared object they came from", {
+  cl <- default_cluster()
+  other <- new_cluster(1)
+  # A process that has never mapped the regions has to open them by name
+  probe <- new_cluster(1)
+  expect_readable <- function(pf) {
+    force(pf)
+    gc()
+    expect_equal(
+      unlist(cluster_map(probe, pf$shards, function(shard) lengths(shard$l))),
+      lengths(pull(pf, l))
+    )
+  }
+  df <- tibble(g = 1:4, l = lapply(1:4, seq_len))
+  keys <- tibble(g = 1:4)
+
+  expect_readable(partition(df, cl))
+  expect_readable(partition(df, cl) %>% filter(g > 1))
+  expect_readable(partition(keys, cl) %>% left_join(df, by = "g", copy = TRUE))
+  expect_readable(partition(keys, cl) %>% full_join(df, by = "g", copy = TRUE))
+  expect_readable(
+    partition(group_by(df, g), cl) %>% union_all(df, copy = TRUE)
+  )
+  expect_readable(
+    partition(keys, other) %>%
+      inner_join(partition(df, cl), by = "g", copy = TRUE)
+  )
+
+  expect_readable(party_df(cl, list(df)) %>% filter(g > 1))
+  expect_readable(party_df(cl, list(keys)) %>% summarise(l = list(g)))
+
+  cluster_assign(cl, lookup = df$l)
+  pf <- partition(keys, cl) %>% mutate(l = lookup[g])
+  cluster_rm(cl, "lookup")
+  expect_readable(pf)
+})
+
+test_that("party_df shares its shards and releases them when unused", {
+  cl <- default_cluster()
+  df <- tibble(g = c(1, 1, 2, 2), x = 1:4)
+  pf <- party_df(cl, list(df[1:2, ], df[3:4, ]))
+
+  expect_true(all(vapply(pf$shards, mori::is_shared, logical(1))))
+  expect_equal(collect(mutate(pf, y = x * 2L)), mutate(df, y = x * 2L))
+
+  expect_length(mutate(pf, y = x * 2L)$owners, 2)
+  expect_length(filter(pf, x > 1)$owners, 0)
+  expect_length(summarise(pf, l = list(x))$owners, 2)
+  expect_length(select(summarise(pf, l = list(x), n = dplyr::n()), n)$owners, 0)
+})
+
+test_that("partition loads registered packages before slicing", {
+  skip_if_not_installed("lubridate")
+  cl <- new_cluster(1)
+  cluster_library(cl, "lubridate")
+  df <- tibble(g = 1:4, p = lubridate::period(1:4, "days"))
+
+  expect_equal(collect(partition(df, cl, n_shards = 2)), df)
+})
+
+test_that("partition points to cluster_library() when slicing fails", {
+  cl <- default_cluster()
+  df <- data.frame(g = 1:2)
+  df$x <- structure(list(1, 2), class = "multidplyr_unknown")
+
+  expect_snapshot(partition(df, cl, n_shards = 1), error = TRUE)
+})
+
+test_that("collect restores grouping and rowwise metadata", {
+  cl <- default_cluster()
+
+  grouped <- group_by(tibble(g = c(1, 1, 2), x = 1:3), g)
+  expect_equal(collect(partition(grouped, cl, n_shards = 2)), grouped)
+
+  rowwise <- dplyr::rowwise(tibble(id = 1:4, x = 1:4), id)
+  expect_equal(collect(partition(rowwise, cl, n_shards = 2)), rowwise)
+})
+
+test_that("head preserves grouping and rowwise metadata", {
+  cl <- default_cluster()
+
+  grouped <- group_by(tibble(g = c(1, 1, 2), x = 1:3), g) %>%
+    partition(cl, n_shards = 2)
+  expect_equal(head(grouped), head(collect(grouped)))
+  expect_equal(head(grouped, 0), head(collect(grouped), 0))
+
+  rowwise <- dplyr::rowwise(tibble(id = 1:4, x = 1:4), id) %>%
+    partition(cl, n_shards = 2)
+  expect_equal(head(rowwise), head(collect(rowwise)))
+  expect_equal(head(rowwise, 0), head(collect(rowwise), 0))
+})
+
+test_that("can print partydf", {
+  cl <- default_cluster()
+  pf <- partition(tibble(y = 1:20), cl)
+
+  expect_snapshot(pf)
+  expect_snapshot(pf %>% group_by(y))
+  expect_output(
+    suppressWarnings(print(pf, n = 2)),
+    "18 more rows",
+    fixed = TRUE
+  )
+})
+
+test_that("factor, Date and POSIXct columns round-trip", {
+  cl <- default_cluster()
+
+  df <- tibble(
+    f = factor(rep(letters[1:2], 50)),
+    d = rep(as.Date("2020-01-01") + 0:1, 50),
+    t = rep(as.POSIXct("2020-01-01", tz = "UTC") + 0:1 * 3600, 50),
+    x = rnorm(100)
+  )
+  pf <- partition(df, cl)
+  expect_equal(collect(pf), df)
+  expect_equal(collect(pf %>% mutate(y = x + 1)), df %>% mutate(y = x + 1))
+})
+
+test_that("character-keyed grouped pipeline matches local", {
+  cl <- default_cluster()
+
+  df <- tibble(g = rep(letters[1:5], 20), x = rnorm(100))
+  pf <- df %>% group_by(g) %>% partition(cl)
+  expect_equal(
+    collect(pf %>% mutate(y = x * 2) %>% summarise(m = mean(y))) %>% arrange(g),
+    df %>%
+      group_by(g) %>%
+      mutate(y = x * 2) %>%
+      summarise(m = mean(y)) %>%
+      arrange(g)
+  )
+})
+
+test_that("head reconciles all-NA columns across shards", {
+  cl <- default_cluster()
+  pf <- party_df(cl, list(tibble(x = NA), tibble(x = "a")))
+
+  expect_equal(head(pf, 2), head(collect(pf), 2))
+  expect_equal(head(pf, 0), head(collect(pf), 0))
+})
+
+test_that("grouped shards keep their drop option", {
+  cl <- default_cluster()
+  df <- tibble(g = factor("a", levels = c("a", "b")))
+  grouped <- group_by(df, g, .drop = FALSE)
+  pf <- party_df(cl, list(grouped))
+
+  expect_equal(dplyr::group_data(collect(pf)), dplyr::group_data(grouped))
+  expect_equal(
+    collect(summarise(pf, n = dplyr::n())),
+    summarise(grouped, n = dplyr::n())
+  )
+  expect_equal(
+    collect(summarise(group_by(ungroup(pf), g), n = dplyr::n())),
+    summarise(group_by(ungroup(grouped), g), n = dplyr::n())
+  )
+})
+
+test_that("named groups do not rename columns", {
+  cl <- default_cluster()
+  pf <- party_df(
+    cl,
+    list(tibble(g = c(1, 1, 2), x = 1:3)),
+    groups = c(key = "g")
+  )
+
+  out <- collect(summarise(pf, n = dplyr::n()))
+  expect_named(out, c("g", "n"))
+  expect_equal(out$g, c(1, 2))
+})
+
+test_that("attributes keep registry values alive", {
+  cl <- new_cluster(1)
+  probe <- new_cluster(1)
+  cluster_assign(cl, big = 1:100)
+  on.exit(cluster_rm(cl, "big"))
+
+  pf <- partition(tibble(x = 1), cl, n_shards = 1) %>%
+    do({
+      attr(., "meta") <- big
+      .
+    })
+
+  cluster_rm(cl, "big")
+  gc()
+  expect_equal(
+    cluster_map(probe, pf$shards, function(shard) attr(shard, "meta")[1]),
+    list(1L)
+  )
+})
+
+test_that("collected environments leave shared memory", {
+  cl <- new_cluster(1)
+  probe <- new_cluster(1)
+  cluster_assign(cl, big = runif(100))
+  on.exit(cluster_rm(cl, "big"))
+
+  pf <- partition(tibble(x = 1), cl, n_shards = 1) %>%
+    mutate(
+      e = list({
+        e <- new.env()
+        e$big <- big
+        e
+      })
+    )
+  out <- collect(pf)
+
+  expect_false(mori::is_shared(out$e[[1]]$big))
+  rm(pf)
+  cluster_rm(cl, "big")
+  gc()
+  expect_equal(
+    cluster_map(probe, list(out$e[[1]]), function(e) length(e$big)),
+    list(100)
+  )
+})
+
+test_that("dropping a party_df leaves the pool healthy", {
+  cl <- default_cluster()
+
+  pf <- partition(data.frame(x = runif(1e5)), cl)
+  rm(pf)
+  gc()
+
+  pf2 <- partition(tibble(x = 1:4), cl) %>% mutate(y = x + 1)
+  expect_equal(collect(pf2)$y, 2:5)
+})
+
+test_that("many live party_dfs still compute correctly", {
+  cl <- default_cluster()
+
+  dfs <- lapply(1:6, function(i) data.frame(x = runif(1e3) + i))
+  pfs <- lapply(dfs, function(d) partition(d, cl) %>% mutate(y = x * 2))
+  for (i in seq_along(pfs)) {
+    expect_equal(collect(pfs[[i]])$y, dfs[[i]]$x * 2)
+  }
 })

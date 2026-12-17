@@ -4,22 +4,36 @@
 \alias{partition}
 \title{Partition data across workers in a cluster}
 \usage{
-partition(data, cluster)
+partition(data, cluster, n_shards = NULL)
 }
 \arguments{
 \item{data}{Dataset to partition, typically grouped. When grouped, all
-observations in a group will be assigned to the same cluster.}
+observations in a group will be assigned to the same shard.}
 
 \item{cluster}{Cluster to use.}
+
+\item{n_shards}{Number of shards to create. The default creates up to 4
+shards per worker so that the pool can balance load dynamically.}
 }
 \value{
-A [party_df].
+A \link{party_df}.
 }
 \description{
-Partitioning ensures that all observations in a group end up on the same
-worker. To try and keep the observations on each worker balanced,
-`partition()` uses a greedy algorithm that iteratively assigns each group to
-the worker that currently has the fewest rows.
+Partitioning ensures that all observations in a group end up in the same
+shard. To keep the shards balanced, \code{partition()} uses a greedy algorithm
+that iteratively assigns each group to the shard that currently has the
+fewest rows.
+}
+\details{
+The data is copied once into shared memory (via \code{\link[mori:share]{mori::share()}}) and
+sliced into shards in parallel on the workers, so it is never copied per
+worker. The shared copy is released once the shards have been created,
+unless the data has list-columns: it then stays in shared memory for as
+long as the \code{party_df}, or one derived from it, exists.
+
+Because the workers do the slicing, a column whose class comes from a
+package (e.g. an sf geometry or a lubridate period) needs that package on
+the workers: register it with \code{\link[=cluster_library]{cluster_library()}} before partitioning.
 }
 \examples{
 library(dplyr)

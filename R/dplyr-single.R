@@ -5,21 +5,20 @@ arrange.multidplyr_party_df <- function(.data, ..., .by_group = FALSE) {
 }
 
 #' @importFrom dplyr filter
-# exported on load
+#' @export
 filter.multidplyr_party_df <- function(.data, ...) {
   shard_call(.data, "filter", enquos(...))
 }
 
 #' @importFrom dplyr group_by
 #' @export
-group_by.multidplyr_party_df <- function(.data, ..., .add = FALSE) {
-  shard_call(.data, "group_by", enquos(...), .add = .add)
-}
-
-#' @importFrom dplyr ungroup
-#' @export
-ungroup.multidplyr_party_df <- function(x, ...) {
-  shard_call(x, "ungroup", enquos(...))
+group_by.multidplyr_party_df <- function(
+  .data,
+  ...,
+  .add = FALSE,
+  .drop = .data$drop
+) {
+  shard_call(.data, "group_by", enquos(...), .add = .add, .drop = .drop)
 }
 
 #' @importFrom dplyr mutate
@@ -56,15 +55,4 @@ summarise.multidplyr_party_df <- function(.data, ...) {
 #' @export
 do.multidplyr_party_df <- function(.data, ...) {
   shard_call(.data, "do", enquos(...))
-}
-
-
-# helpers -----------------------------------------------------------------
-
-shard_call <- function(.data, .verb, dots, ...) {
-  call <- call2(.verb, .data$name, !!!dots, ..., .ns = "dplyr")
-
-  new_name <- table_name()
-  cluster_send(.data$cluster, !!call2("<-", new_name, call))
-  new_party_df(.data$cluster, new_name, auto_rm = TRUE)
 }

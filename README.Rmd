@@ -18,13 +18,14 @@ knitr::opts_chunk$set(
 <!-- badges: start -->
 [![Lifecycle: experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
 [![R-CMD-check](https://github.com/tidyverse/multidplyr/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/tidyverse/multidplyr/actions/workflows/R-CMD-check.yaml)
-[![Codecov test coverage](https://codecov.io/gh/tidyverse/multidplyr/branch/main/graph/badge.svg)](https://app.codecov.io/gh/tidyverse/multidplyr?branch=main)
 [![Codecov test coverage](https://codecov.io/gh/tidyverse/multidplyr/graph/badge.svg)](https://app.codecov.io/gh/tidyverse/multidplyr)
 <!-- badges: end -->
 
 ## Overview
 
 multidplyr is a backend for dplyr that partitions a data frame across multiple cores. You tell multidplyr how to split the data up with `partition()` and then the data stays on each node until you explicitly retrieve it with `collect()`. This minimises the amount of time spent moving data around, and maximises parallel performance. This idea is inspired by [partools](https://github.com/matloff/partools) by Norm Matloff and [distributedR](https://github.com/vertica/DistributedR) by the Vertica Analytics team.
+
+multidplyr is built on [mizu](https://shikokuchuo.net/mizu/) and [mori](https://mori.r-lib.org/). The workers form a single pool that balances load dynamically, so a slow shard does not hold back the others. The data lives in shared memory, so it is shared with the workers rather than copied to them.
 
 Due to the overhead associated with communicating between the nodes, you won't see much performance improvement with simple operations on less than ~10 million observations, and you may want to instead try [dtplyr](https://dtplyr.tidyverse.org/), which uses [data.table](https://R-datatable.com/). multidplyr's strength is found parallelising calls to slower and more complex functions.
 
@@ -57,17 +58,14 @@ cluster_library(cluster, "dplyr")
 There are two primary ways to use multidplyr. The first, and most efficient, way is to read different files on each worker:
 
 ```{r, eval = FALSE}
-# Create a filename vector containing different values on each worker
-cluster_assign_each(cluster, filename = c("a.csv", "b.csv", "c.csv", "d.csv"))
+# Read one file per shard, in parallel on the workers
+shards <- cluster_map(cluster, c("a.csv", "b.csv", "c.csv", "d.csv"), vroom::vroom)
 
-# Use vroom to quickly load the csvs
-cluster_send(cluster, my_data <- vroom::vroom(filename))
-
-# Create a party_df using the my_data variable on each worker
-my_data <- party_df(cluster, "my_data")
+# Then bind the shards into a party_df
+my_data <- party_df(cluster, shards)
 ```
 
-Alternatively, if you already have the data loaded in the main session, you can use `partition()` to automatically spread it across the workers. Before calling `partition()`, it's a good idea to call `group_by()` to ensure that all of the observations belonging to a group end up on the same worker.
+Alternatively, if you already have the data loaded in the main session, you can use `partition()` to automatically spread it across the workers. Before calling `partition()`, it's a good idea to call `group_by()` to ensure that all of the observations belonging to a group end up in the same shard.
 
 ```{r}
 library(nycflights13)

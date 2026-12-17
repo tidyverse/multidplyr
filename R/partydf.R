@@ -1,13 +1,25 @@
 #' Partition data across workers in a cluster
 #'
-#' Partitioning ensures that all observations in a group end up on the same
-#' worker. To try and keep the observations on each worker balanced,
-#' `partition()` uses a greedy algorithm that iteratively assigns each group to
-#' the worker that currently has the fewest rows.
+#' Partitioning ensures that all observations in a group end up in the same
+#' shard. To keep the shards balanced, `partition()` uses a greedy algorithm
+#' that iteratively assigns each group to the shard that currently has the
+#' fewest rows.
+#'
+#' The data is copied once into shared memory (via [mori::share()]) and
+#' sliced into shards in parallel on the workers, so it is never copied per
+#' worker. The shared copy is released once the shards have been created,
+#' unless the data has list-columns: it then stays in shared memory for as
+#' long as the `party_df`, or one derived from it, exists.
+#'
+#' Because the workers do the slicing, a column whose class comes from a
+#' package (e.g. an sf geometry or a lubridate period) needs that package on
+#' the workers: register it with [cluster_library()] before partitioning.
 #'
 #' @param data Dataset to partition, typically grouped. When grouped, all
-#'   observations in a group will be assigned to the same cluster.
+#'   observations in a group will be assigned to the same shard.
 #' @param cluster Cluster to use.
+#' @param n_shards Number of shards to create. The default creates up to 4
+#'   shards per worker so that the pool can balance load dynamically.
 #' @returns A [party_df].
 #' @export
 #' @examples
@@ -20,105 +32,192 @@
 #' mtcars2 %>% filter(vs == 1)
 #' mtcars2 %>% group_by(cyl) %>% summarise(n())
 #' mtcars2 %>% select(-cyl)
-partition <- function(data, cluster) {
-  worker_id <- worker_id(data, cluster)
-  worker_rows <- split(seq_along(worker_id), worker_id)
-
-  if (length(worker_rows) < length(cluster)) {
-    message("Using partial cluster of size ", length(worker_rows))
-    cluster <- cluster[seq_along(worker_rows)]
+partition <- function(data, cluster, n_shards = NULL) {
+  if (!is.data.frame(data)) {
+    cli::cli_abort("{.arg data} must be a data frame.")
   }
-  shards <- lapply(worker_rows, function(i) data[i, , drop = FALSE])
+  stopifnot(is_cluster(cluster))
+  if (is.null(n_shards)) {
+    n_shards <- max(1L, min(nrow(data), 4L * length(cluster)))
+  } else {
+    if (
+      !is_scalar_integerish(n_shards, finite = TRUE) ||
+        n_shards < 1 ||
+        n_shards > .Machine$integer.max
+    ) {
+      cli::cli_abort("{.arg n_shards} must be a positive whole number.")
+    }
+    n_shards <- as.integer(n_shards)
+  }
 
-  name <- table_name()
-  cluster_assign_each(cluster, !!name := shards)
-  new_party_df(cluster, name, auto_rm = TRUE)
+  rows <- shard_bins(data, n_shards)
+  groups <- dplyr::group_vars(data)
+  rowwise <- inherits(data, "rowwise_df")
+
+  # Share once, then slice in parallel on the workers. `shared` must stay
+  # alive in this frame until the workers have mapped it.
+  shared <- mori::share(dplyr::ungroup(data))
+  map <- pool_map(
+    cluster,
+    .x = seq_along(rows),
+    .f = shard_slice,
+    data = shared,
+    rows = rows
+  )
+  shards <- collect_sliced(map)
+
+  new_party_df(
+    cluster,
+    shards,
+    groups,
+    rowwise,
+    owners = result_owners(shards, list(shared))
+  )
 }
 
-worker_id <- function(data, cluster) {
+# Row-index assignment only: a list of integer vectors, one per shard
+shard_bins <- function(data, n_shards) {
   n <- nrow(data)
-  m <- length(cluster)
+  if (n == 0L) {
+    return(list(integer()))
+  }
 
   if (!dplyr::is_grouped_df(data)) {
-    # Assign sequentially
-    (seq_len(n) - 1) %% m + 1
-  } else {
-    # Assign each new group to the session with fewest rows
-    group_id <- dplyr::group_indices(data)
-    counts <- tabulate(group_id)
-
-    rows <- integer(m)
-    group_worker_id <- integer(length(counts))
-
-    for (i in seq_along(counts)) {
-      j <- which.min(rows)
-      group_worker_id[[i]] <- j
-      rows[[j]] <- rows[[j]] + counts[[i]]
+    # Contiguous ranges preserve row order on collect()
+    n_bins <- min(n, n_shards)
+    if (n_bins == 1L) {
+      return(list(seq_len(n)))
     }
-
-    group_worker_id[group_id]
+    bins <- cut(seq_len(n), breaks = n_bins, labels = FALSE)
+    return(unname(split(seq_len(n), bins)))
   }
+
+  # Assign each group to the shard with fewest rows so far
+  group_id <- dplyr::group_indices(data)
+  counts <- tabulate(group_id)
+  n_bins <- min(length(counts), n_shards)
+
+  group_bin <- greedy_bins(counts, numeric(n_bins))
+  unname(split(seq_along(group_id), group_bin[group_id]))
+}
+
+greedy_bins <- function(counts, bin_rows) {
+  group_bin <- integer(length(counts))
+  for (i in seq_along(counts)) {
+    j <- which.min(bin_rows)
+    group_bin[[i]] <- j
+    bin_rows[[j]] <- bin_rows[[j]] + counts[[i]]
+  }
+  group_bin
 }
 
 # Constructor -------------------------------------------------------------
 
 #' A `party_df` partitioned data frame
 #'
-#' This S3 class represents a data frame partitioned across workers in a
-#' cluster. You can use this constructor if you have already spread
-#' data frames spread across a cluster. If not, start with [partition()]
-#' instead.
+#' This S3 class represents a data frame partitioned across a cluster. You
+#' can use this constructor if you have already computed the shards yourself
+#' (e.g. by reading one file per shard with [cluster_map()]). If not, start
+#' with [partition()] instead.
 #'
-#' @export
-#' @param cluster A cluster
-#' @param name Name of data frame variable. Must exist on every worker,
-#'   be a data frame, and have the same names.
-#' @param auto_rm If `TRUE`, will automatically `rm()` the data frame on
-#'   the workers when this object is created.
+#' The shards are copied once into shared memory (via [mori::share()]), so
+#' the workers read them without a copy per verb.
+#'
+#' @param cluster A cluster.
+#' @param shards A list of data frames, one per shard. All shards must have
+#'   the same column names. Grouped and rowwise data frames are ungrouped
+#'   and their group variables must agree.
+#' @param groups A character vector of grouping variables, applied to every
+#'   shard when a verb is evaluated. Defaults to the shards' own grouping.
 #' @return An S3 object with class `multidplyr_party_df`.
 #' @export
 #' @examples
-#' # If a real example, you might spread file names across the clusters
-#' # and read in using data.table::fread()/vroom::vroom()/qs2::qs_read().
-#' cl <- default_cluster()
-#' cluster_send(cl[1], n <- 10)
-#' cluster_send(cl[2], n <- 15)
-#' cluster_send(cl, df <- data.frame(x = runif(n)))
-#'
-#' df <- party_df(cl, "df")
-#' df
-party_df <- function(cluster, name, auto_rm = FALSE) {
+#' # Read one file per shard on the workers, then bind them into a party_df
+#' \dontrun{
+#' shards <- cluster_map(cl, files, vroom::vroom)
+#' df <- party_df(cl, shards)
+#' }
+party_df <- function(cluster, shards, groups = character()) {
   stopifnot(is_cluster(cluster))
-  stopifnot(is_string(name))
-
-  # Check that variable exists, is data frame, and has same names
-  exists <- unlist(cluster_call(cluster, exists(!!name)))
-  if (!all(exists)) {
-    abort(paste0("`", name, "` does not exist on all workers"))
+  if (!is.list(shards) || length(shards) == 0L) {
+    cli::cli_abort("{.arg shards} must be a non-empty list of data frames.")
   }
-
-  is_df <- unlist(cluster_call(cluster, is.data.frame(!!sym(name))))
+  is_df <- vapply(shards, is.data.frame, logical(1))
   if (!all(is_df)) {
-    abort(paste0("`", name, "` is not a data frame on all workers"))
+    cli::cli_abort("All elements of {.arg shards} must be data frames.")
   }
 
-  names <- cluster_call(cluster, names(!!sym(name)))
-  if (length(unique(names)) != 1) {
-    abort(paste0("`", name, "` does not have the same names on all workers"))
+  shard_names <- lapply(shards, names)
+  if (length(unique(shard_names)) != 1L) {
+    cli::cli_abort(
+      "All elements of {.arg shards} must have the same column names."
+    )
   }
 
-  new_party_df(cluster, name, auto_rm = auto_rm)
+  shard_groups <- unique(lapply(shards, dplyr::group_vars))
+  if (length(shard_groups) > 1L) {
+    cli::cli_abort(
+      "All elements of {.arg shards} must have the same group variables."
+    )
+  }
+  shard_groups <- if (length(shard_groups) == 1L) {
+    shard_groups[[1]]
+  } else {
+    character()
+  }
+  groups <- groups %||% character()
+  if (!is.character(groups) || anyDuplicated(groups) > 0L) {
+    cli::cli_abort(
+      "{.arg groups} must be a character vector of unique column names."
+    )
+  }
+  groups <- unname(groups)
+  if (length(groups) == 0L) {
+    groups <- shard_groups
+  } else if (length(shard_groups) > 0L && !identical(shard_groups, groups)) {
+    cli::cli_abort(
+      "{.arg groups} does not match the group variables of {.arg shards}."
+    )
+  }
+  if (!all(groups %in% shard_names[[1]])) {
+    cli::cli_abort("All {.arg groups} must be columns of {.arg shards}.")
+  }
+
+  is_rowwise <- vapply(shards, inherits, logical(1), "rowwise_df")
+  if (any(is_rowwise) && !all(is_rowwise)) {
+    cli::cli_abort("All elements of {.arg shards} must be rowwise, or none.")
+  }
+
+  drop <- dplyr::group_by_drop_default(shards[[1]])
+  shards <- unname(lapply(shards, function(shard) {
+    mori::share(dplyr::ungroup(shard))
+  }))
+  new_party_df(
+    cluster,
+    shards,
+    groups,
+    rowwise = is_rowwise[[1]],
+    drop = drop
+  )
 }
 
-new_party_df <- function(cluster, name, auto_rm) {
+new_party_df <- function(
+  cluster,
+  shards,
+  groups = character(),
+  rowwise = FALSE,
+  drop = TRUE,
+  owners = list()
+) {
   stopifnot(is_cluster(cluster))
-  stopifnot(is_string(name))
-
   structure(
     list(
       cluster = cluster,
-      name = sym(name),
-      .auto_clean = shard_deleter(auto_rm, name, cluster)
+      shards = shards,
+      groups = groups,
+      rowwise = rowwise,
+      drop = drop,
+      owners = owners
     ),
     class = "multidplyr_party_df"
   )
@@ -126,24 +225,11 @@ new_party_df <- function(cluster, name, auto_rm) {
 
 is_party_df <- function(x) inherits(x, "multidplyr_party_df")
 
-shard_deleter <- function(auto_rm, name, cluster) {
-  if (!auto_rm) {
-    return(NULL)
-  }
-
-  env <- new_environment()
-  reg.finalizer(env, function(...) attr(cluster, "cleaner")$add(name))
-  env
-}
-
 shard_rows <- function(x) {
-  nrows <- cluster_call(x$cluster, nrow(!!x$name))
-  unlist(nrows)
+  vapply(x$shards, nrow, integer(1))
 }
 
-shard_cols <- function(x) {
-  cluster_call(x$cluster[1], ncol(!!x$name))[[1]]
-}
+# Local metadata ----------------------------------------------------------
 
 #' @importFrom tibble tbl_sum
 #' @export
@@ -154,38 +240,175 @@ tbl_sum.multidplyr_party_df <- function(x) {
 #' @importFrom dplyr tbl_vars
 #' @export
 tbl_vars.multidplyr_party_df <- function(x) {
-  cluster_call(x$cluster[1], dplyr::tbl_vars(!!x$name))[[1]]
+  names(x$shards[[1]])
 }
 
 #' @importFrom dplyr group_vars
 #' @export
 group_vars.multidplyr_party_df <- function(x) {
-  cluster_call(x$cluster[1], dplyr::group_vars(!!x$name))[[1]]
+  x$groups
 }
 
 #' @export
 dim.multidplyr_party_df <- function(x) {
-  c(sum(shard_rows(x)), shard_cols(x))
+  c(sum(shard_rows(x)), ncol(x$shards[[1]]))
 }
 
 #' @importFrom utils head
 #' @export
 head.multidplyr_party_df <- function(x, n = 6L, ...) {
-  pieces <- vector("list", length(x$cluster))
+  regroup(unshare(head_rows(x, n)), x)
+}
+
+head_rows <- function(x, n) {
+  if (n < 0L) {
+    n <- max(sum(shard_rows(x)) + n, 0L)
+  }
+  ptype <- shards_ptype(x$shards)
+  if (n == 0L) {
+    return(ptype)
+  }
+
+  pieces <- vector("list", length(x$shards))
   left <- n
 
-  # Work cluster by cluster until we have enough rows
-  for (i in seq_along(x$cluster)) {
-    head_i <- cluster_call(x$cluster[i], head(!!x$name, n = !!left))[[1]]
-
-    pieces[[i]] <- head_i
-    left <- left - nrow(head_i)
+  # Slice before binding so a view-backed shard is not materialised whole
+  for (i in seq_along(x$shards)) {
+    take <- min(left, nrow(x$shards[[i]]))
+    if (take > 0) {
+      pieces[[i]] <- vctrs::vec_slice(x$shards[[i]], seq_len(take))
+      left <- left - take
+    }
     if (left == 0) {
       break
     }
   }
 
-  dplyr::bind_rows(pieces)
+  dplyr::bind_rows(ptype, pieces)
+}
+
+shards_ptype <- function(shards) {
+  vctrs::vec_ptype_common(!!!shards)
+}
+
+bind_shards <- function(x) {
+  regroup(dplyr::bind_rows(x$shards), x)
+}
+
+# Shared values can occur in list-columns, environments, and attributes;
+# serialising them would write only the name of their shared-memory region
+unshare <- function(x) {
+  unshare_impl(x, new.env(parent = emptyenv()))
+}
+
+unshare_attributes <- function(x, seen) {
+  out <- attributes(x)
+  out[] <- lapply(out, unshare_impl, seen = seen)
+  out
+}
+
+unshare_lazy_binding <- function(name, x, seen) {
+  result <- tryCatch(
+    list(value = get(name, x, inherits = FALSE)),
+    error = function(e) list(error = e)
+  )
+  if (!is.null(result$error)) {
+    if (grepl("^Obsolete data mask\\.", conditionMessage(result$error))) {
+      return(list(value = NULL))
+    }
+    return(result)
+  }
+  list(value = unshare_impl(result$value, seen))
+}
+
+unshare_impl <- function(x, seen) {
+  if (is.null(x)) {
+    return(NULL)
+  }
+  if (is.environment(x)) {
+    return(unshare_env(x, seen))
+  }
+  if (is.function(x)) {
+    out <- duplicate(x)
+    if (!is.null(environment(x))) {
+      environment(out) <- unshare_impl(environment(x), seen)
+    }
+    attributes(out) <- unshare_attributes(x, seen)
+    return(out)
+  }
+  if (is.data.frame(x)) {
+    out <- unclass(x)
+    out[] <- lapply(out, unshare_impl, seen = seen)
+    oldClass(out) <- oldClass(x)
+    attributes(out) <- unshare_attributes(x, seen)
+    return(out)
+  }
+  if (is.list(x)) {
+    out <- unclass(duplicate(x))
+    out[] <- lapply(out, unshare_impl, seen = seen)
+    oldClass(out) <- oldClass(x)
+    attributes(out) <- unshare_attributes(x, seen)
+    return(out)
+  }
+
+  out <- if (mori::is_shared(x)) duplicate(x) else x
+  attributes(out) <- unshare_attributes(x, seen)
+  out
+}
+
+unshare_env <- function(x, seen) {
+  if (
+    identical(x, globalenv()) ||
+      identical(x, baseenv()) ||
+      identical(x, emptyenv()) ||
+      isNamespace(x) ||
+      startsWith(environmentName(x), "package:") ||
+      startsWith(environmentName(x), "imports:")
+  ) {
+    return(x)
+  }
+
+  address <- rlang::obj_address(x)
+  if (exists(address, seen, inherits = FALSE)) {
+    return(get(address, seen, inherits = FALSE))
+  }
+
+  out <- rlang::env_clone(x, parent = emptyenv())
+  assign(address, out, seen)
+  parent.env(out) <- unshare_impl(parent.env(x), seen)
+  attributes(out) <- unshare_attributes(x, seen)
+  for (name in ls(x, all.names = TRUE)) {
+    if (bindingIsActive(name, x)) {
+      binding <- unshare_impl(activeBindingFunction(name, x), seen)
+      makeActiveBinding(name, binding, out)
+    } else {
+      result <- if (rlang::env_binding_are_lazy(x, name)) {
+        unshare_lazy_binding(name, x, seen)
+      } else {
+        list(value = unshare_impl(get(name, x, inherits = FALSE), seen))
+      }
+      if (is.null(result$error)) {
+        assign(name, result$value, out)
+      }
+    }
+    if (bindingIsLocked(name, x)) {
+      lockBinding(name, out)
+    }
+  }
+  if (environmentIsLocked(x)) {
+    lockEnvironment(out)
+  }
+  out
+}
+
+regroup <- function(data, x) {
+  if (x$rowwise) {
+    dplyr::rowwise(data, dplyr::all_of(x$groups))
+  } else if (length(x$groups)) {
+    dplyr::grouped_df(data, x$groups, drop = x$drop)
+  } else {
+    data
+  }
 }
 
 #' @export
@@ -209,30 +432,52 @@ print.multidplyr_party_df <- function(x, ..., n = NULL, width = NULL) {
     sep = ""
   )
   cat("\n")
-  print(tibble::trunc_mat(x, n = 6, width = width))
+  n <- n %||% 6L
+  print(tibble::trunc_mat(x, n = n, width = width))
 
   invisible(x)
 }
 
 #' @export
 as.data.frame.multidplyr_party_df <- function(x, row.names, optional, ...) {
-  dplyr::bind_rows(cluster_call(x$cluster, !!x$name))
+  as.data.frame(unshare(dplyr::bind_rows(x$shards)))
 }
 
 #' @importFrom dplyr collect
 #' @export
 collect.multidplyr_party_df <- function(x, ...) {
-  out <- as.data.frame(x)
-  dplyr::grouped_df(out, group_vars(x))
+  unshare(bind_shards(x))
 }
 
 #' @importFrom dplyr pull
 #' @export
 pull.multidplyr_party_df <- function(.data, var = -1, ...) {
   var <- tidyselect::vars_pull(tbl_vars(.data), {{ var }})
+  unshare(vctrs::vec_c(!!!lapply(.data$shards, `[[`, var)))
+}
 
-  .data <- ungroup(.data)
-  .data <- select(.data, !!sym(var))
-  .data <- collect(.data)
-  .data[[1]]
+#' @importFrom dplyr ungroup
+#' @export
+ungroup.multidplyr_party_df <- function(x, ...) {
+  if (x$rowwise || length(x$groups) == 0L) {
+    check_dots_empty()
+  }
+  vars <- enquos(...)
+  if (length(vars) == 0L) {
+    groups <- character()
+  } else {
+    drop <- tidyselect::eval_select(
+      expr(c(!!!vars)),
+      x$shards[[1]],
+      allow_rename = FALSE
+    )
+    groups <- setdiff(x$groups, names(drop))
+  }
+  new_party_df(
+    x$cluster,
+    x$shards,
+    groups,
+    drop = length(groups) == 0L || x$drop,
+    owners = x$owners
+  )
 }
