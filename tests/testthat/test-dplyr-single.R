@@ -25,3 +25,36 @@ test_that("test that pass through workds", {
     tibble(g = c(1, 2), x = c(3L, 7L))
   )
 })
+
+test_that("summarise() forwards .groups", {
+  cl <- default_cluster()
+  pf <- tibble(
+    a = c(1, 1, 1, 1, 2, 2, 2, 2),
+    b = c(1, 1, 2, 2, 1, 1, 2, 2),
+    x = 1:8
+  ) %>%
+    group_by(a, b) %>%
+    partition(cl)
+
+  res_drop_last <- pf %>%
+    summarise(.groups = "drop_last", x = sum(x)) %>%
+    collect()
+  expect_equal(group_vars(res_drop_last), "a")
+  expect_equal(
+    arrange(res_drop_last, a, b),
+    group_by(
+      tibble(a = c(1, 1, 2, 2), b = c(1, 2, 1, 2), x = c(3L, 7L, 11L, 15L)),
+      a
+    )
+  )
+
+  res_drop <- pf %>%
+    summarise(x = sum(x), .groups = "drop") %>%
+    collect()
+  expect_equal(group_vars(res_drop), character())
+
+  res_keep <- pf %>%
+    summarise(x = sum(x), .groups = "keep") %>%
+    collect()
+  expect_equal(group_vars(res_keep), c("a", "b"))
+})
