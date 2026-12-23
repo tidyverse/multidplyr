@@ -48,8 +48,8 @@ slice.multidplyr_party_df <- function(.data, ...) {
 
 #' @importFrom dplyr summarise
 #' @export
-summarise.multidplyr_party_df <- function(.data, ...) {
-  shard_call(.data, "summarise", enquos(...))
+summarise.multidplyr_party_df <- function(.data, ..., .groups = NULL) {
+  shard_call(.data, "summarise", enquos(...), .groups = .groups)
 }
 
 #' @importFrom dplyr do
