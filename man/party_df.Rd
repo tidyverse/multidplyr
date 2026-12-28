@@ -28,6 +28,9 @@ with \code{\link[=partition]{partition()}} instead.
 \details{
 The shards are copied once into shared memory (via \code{\link[mori:share]{mori::share()}}), so
 the workers read them without a copy per verb.
+
+Retrieved results may contain shared-memory views; use \code{\link[=materialise]{materialise()}} when
+you need a private, portable copy.
 }
 \examples{
 # Read one file per shard on the workers, then bind them into a party_df

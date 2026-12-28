@@ -19,7 +19,7 @@ auto_copy.multidplyr_party_df <- function(x, y, copy = FALSE, ...) {
     )
   }
   # One shared region: every worker maps the same pages
-  mori::share(y)
+  share_snapshot(y)
 }
 
 # joins -------------------------------------------------------------------

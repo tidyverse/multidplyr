@@ -19,8 +19,8 @@ it needs from your session can be registered with \code{\link[=cluster_assign]{c
 \item{...}{Additional arguments passed to \code{.f}.}
 }
 \value{
-A list of results in input order. The results are copied out of
-shared memory, so they can be saved or sent to another process.
+A list of results in input order. Results may contain shared-memory
+views; use \code{\link[=materialise]{materialise()}} when you need a private, portable copy.
 }
 \description{
 \code{cluster_map()} evaluates \code{.f} on each element of \code{.x} on the cluster's

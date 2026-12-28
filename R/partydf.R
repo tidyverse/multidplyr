@@ -56,7 +56,7 @@ partition <- function(data, cluster, n_shards = NULL) {
 
   # Share once, then slice in parallel on the workers. `shared` must stay
   # alive in this frame until the workers have mapped it.
-  shared <- mori::share(dplyr::ungroup(data))
+  shared <- share_snapshot(dplyr::ungroup(data))
   map <- pool_map(
     cluster,
     .x = seq_along(rows),
@@ -122,6 +122,9 @@ greedy_bins <- function(counts, bin_rows) {
 #'
 #' The shards are copied once into shared memory (via [mori::share()]), so
 #' the workers read them without a copy per verb.
+#'
+#' Retrieved results may contain shared-memory views; use [materialise()] when
+#' you need a private, portable copy.
 #'
 #' @param cluster A cluster.
 #' @param shards A list of data frames, one per shard. All shards must have
@@ -190,7 +193,7 @@ party_df <- function(cluster, shards, groups = character()) {
 
   drop <- dplyr::group_by_drop_default(shards[[1]])
   shards <- unname(lapply(shards, function(shard) {
-    mori::share(dplyr::ungroup(shard))
+    share_snapshot(dplyr::ungroup(shard))
   }))
   new_party_df(
     cluster,
@@ -257,7 +260,7 @@ dim.multidplyr_party_df <- function(x) {
 #' @importFrom utils head
 #' @export
 head.multidplyr_party_df <- function(x, n = 6L, ...) {
-  regroup(unshare(head_rows(x, n)), x)
+  regroup(head_rows(x, n), x)
 }
 
 head_rows <- function(x, n) {
@@ -295,9 +298,33 @@ bind_shards <- function(x) {
   regroup(dplyr::bind_rows(x$shards), x)
 }
 
-# Shared values can occur in list-columns, environments, and attributes;
-# serialising them would write only the name of their shared-memory region
-unshare <- function(x) {
+#' Materialise shared-memory results
+#'
+#' Results from `collect()`, `pull()`, `head()`, `as.data.frame()`, and
+#' [cluster_map()] may contain shared-memory views. They can be used like
+#' ordinary R objects in the current session, but are not guaranteed to be
+#' copied out of shared memory. Whether a result is shared is an implementation
+#' detail.
+#'
+#' Serialising a shared-memory view records its shared-memory reference rather
+#' than a portable snapshot of its contents. Use `materialise()` to create a
+#' private copy that you can save with [base::saveRDS()] for later use or send
+#' to another machine. It recursively materialises shared values in vectors,
+#' lists, attributes, environments, and closures.
+#'
+#' `materialise()` is safe to call unconditionally: there is no need to test
+#' whether `x` or any of its components are shared.
+#'
+#' @param x An R object, typically a multidplyr result.
+#' @return An object equivalent to `x`, with shared-memory views replaced by
+#'   private copies.
+#' @export
+#' @examples
+#' cl <- default_cluster()
+#' pf <- partition(mtcars, cl)
+#' out <- dplyr::collect(pf)
+#' saveRDS(materialise(out), tempfile(fileext = ".rds"))
+materialise <- function(x) {
   unshare_impl(x, new.env(parent = emptyenv()))
 }
 
@@ -440,20 +467,20 @@ print.multidplyr_party_df <- function(x, ..., n = NULL, width = NULL) {
 
 #' @export
 as.data.frame.multidplyr_party_df <- function(x, row.names, optional, ...) {
-  as.data.frame(unshare(dplyr::bind_rows(x$shards)))
+  as.data.frame(dplyr::bind_rows(x$shards))
 }
 
 #' @importFrom dplyr collect
 #' @export
 collect.multidplyr_party_df <- function(x, ...) {
-  unshare(bind_shards(x))
+  bind_shards(x)
 }
 
 #' @importFrom dplyr pull
 #' @export
 pull.multidplyr_party_df <- function(.data, var = -1, ...) {
   var <- tidyselect::vars_pull(tbl_vars(.data), {{ var }})
-  unshare(vctrs::vec_c(!!!lapply(.data$shards, `[[`, var)))
+  vctrs::vec_c(!!!lapply(.data$shards, `[[`, var))
 }
 
 #' @importFrom dplyr ungroup

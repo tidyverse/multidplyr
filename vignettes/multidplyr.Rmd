@@ -104,7 +104,18 @@ system.time(flights3 <- flights2 %>% summarise(mean(dep_delay, na.rm = TRUE)))
 system.time(flights3 %>% collect())
 ```
 
-That's because of the overhead associated with sending the data to each worker and retrieving the results at the end. For basic dplyr verbs, multidplyr is unlikely to give you significant speed ups unless you have 10s or 100s of millions of data points (and in that scenario you should first try [dtplyr](https://dtplyr.tidyverse.org/), which uses [data.table](https://R-datatable.com/)). 
+## Saving and transferring results
+
+Results may contain views over shared memory, including in list columns, attributes, and environments. You can use them like ordinary R objects in the current session. Whether a result is shared or privately allocated is an implementation detail and may change between releases.
+
+Serialising a shared-memory view records its shared-memory reference rather than a portable snapshot of its contents. Such a serialisation is usable only while the region remains available on the same machine. Views can be sent without copying to other processes on the same machine. To save a result for later use or send it to another machine, use `materialise()` to create a private copy. It is safe to call unconditionally; you do not need to check whether the result is shared first.
+
+```{r, eval = FALSE}
+result <- flights3 %>% collect()
+saveRDS(materialise(result), "result.rds")
+```
+
+The timing difference comes from the overhead associated with sending the data to each worker and retrieving the results at the end. For basic dplyr verbs, multidplyr is unlikely to give you significant speed ups unless you have 10s or 100s of millions of data points (and in that scenario you should first try [dtplyr](https://dtplyr.tidyverse.org/), which uses [data.table](https://R-datatable.com/)).
 
 multipldyr might help, however, if you're doing more complex things. Let's see how that plays out when fitting a moderately complex model. We'll start by selecting a subset of flights that have at least 50 occurrences, and we'll compute the day of the year from the date:
 

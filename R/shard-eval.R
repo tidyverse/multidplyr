@@ -238,10 +238,27 @@ host_call_dual <- function(.verb, .x, .y, ...) {
   y <- if (is_party_df(.y)) bind_shards(.y) else .y
   out <- rlang::eval_bare(rlang::call2(.verb, x, y, ..., .ns = "dplyr"))
 
-  # share() would store list elements still in shared memory by reference
-  result <- partition(unshare(out), .x$cluster, n_shards = length(.x$shards))
+  result <- partition(out, .x$cluster, n_shards = length(.x$shards))
   result$drop <- dplyr::group_by_drop_default(out)
   result
+}
+
+share_snapshot <- function(x) {
+  # Re-sharing a view does not keep regions referenced by name alive
+  if (needs_materialise(x)) {
+    x <- materialise(x)
+  }
+  mori::share(x)
+}
+
+needs_materialise <- function(x) {
+  if (mori::is_shared(x) || is.environment(x) || is.function(x)) {
+    return(TRUE)
+  }
+  if (any(vapply(attributes(x), needs_materialise, logical(1)))) {
+    return(TRUE)
+  }
+  is.list(x) && any(vapply(x, needs_materialise, logical(1)))
 }
 
 # mori unlinks a region when the object share() returned is collected, even

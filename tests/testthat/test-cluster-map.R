@@ -57,37 +57,40 @@ test_that("registry packages are visible inside .f", {
   )
 })
 
-test_that("results are copied out of shared memory", {
+test_that("results can be materialised for serialisation", {
   cl <- default_cluster()
   cluster_assign(cl, big = runif(1e5))
   on.exit(cluster_rm(cl, "big"))
-  # A result left in shared memory serialises as the name of its region
-  in_full <- function(x) length(serialize(x, NULL)) > 8e5
+  # Shared values serialise as only the name of their region
+  in_full <- function(x) length(serialize(materialise(x), NULL)) > 8e5
 
   expect_true(in_full(cluster_map(cl, 1, function(i) runif(1e5))))
   expect_true(in_full(cluster_map(cl, 1, function(i) {
     data.frame(x = runif(1e5))
   })))
-  expect_true(in_full(cluster_map(cl, 1, function(i) big)))
+  shared <- cluster_map(cl, 1, function(i) big)
+  expect_true(mori::is_shared(shared[[1]]))
+  expect_false(mori::is_shared(materialise(shared)[[1]]))
+  expect_true(in_full(shared))
   expect_true(in_full(cluster_map(cl, 1, function(i) list(big))))
 })
 
-test_that("environment results leave shared memory", {
+test_that("environment and closure results can be materialised", {
   cl <- default_cluster()
   probe <- new_cluster(1)
   cluster_assign(cl, big = runif(100))
   on.exit(cluster_rm(cl, "big"))
 
-  out <- cluster_map(cl, 1, function(i) {
+  out <- materialise(cluster_map(cl, 1, function(i) {
     e <- new.env()
     e$x <- big
     e
-  })[[1]]
+  }))[[1]]
 
-  closure <- cluster_map(cl, 1, function(i) {
+  closure <- materialise(cluster_map(cl, 1, function(i) {
     x <- big
     function() x
-  })[[1]]
+  }))[[1]]
 
   expect_false(mori::is_shared(out$x))
   expect_false(mori::is_shared(environment(closure)$x))

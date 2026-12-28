@@ -137,6 +137,12 @@ flight_dest %>%
 #> # ℹ 95 more rows
 ```
 
+Results may contain shared-memory views. You can use them like ordinary R
+objects in the current session, but serialising a view stores a
+shared-memory reference rather than a portable snapshot. To save a result
+for later use or send it to another machine, create a private copy with
+`materialise()`, e.g. `saveRDS(materialise(result), "result.rds")`.
+
 Note that there is some overhead associated with copying data from the
 worker nodes back to the host node (and vice versa), so you’re best off
 using multidplyr with more complex operations. See

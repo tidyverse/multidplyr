@@ -40,6 +40,8 @@
   * `collect()` on ungrouped data now returns a data frame of the same
     class as the one you partitioned, rather than always a tibble, and
     `as.data.frame()` always returns a bare data frame.
+  * Results are no longer guaranteed to be copied out of shared memory. Use
+    the new `materialise()` when a private, portable copy is required.
   * `partition()` no longer preserves `group_by(.drop = FALSE)`: empty
     groups are dropped.
   * `partition()` now needs the package that defines a column's class (e.g.

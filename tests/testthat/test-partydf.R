@@ -161,7 +161,7 @@ test_that("head and print keep the columns when every shard is empty", {
   expect_equal(head(grouped), group_by(df[0, ], g))
 })
 
-test_that("results leave no list elements in shared memory", {
+test_that("materialise() copies results out of shared memory", {
   cl <- default_cluster()
   any_shared <- function(x) {
     mori::is_shared(x) || (is.list(x) && any(vapply(x, any_shared, logical(1))))
@@ -174,23 +174,58 @@ test_that("results leave no list elements in shared memory", {
   pf <- partition(df, cl, n_shards = 2)
   expect_true(any_shared(pf$shards))
 
-  expect_false(any_shared(collect(pf)))
+  expect_true(any_shared(collect(pf)))
+  expect_false(any_shared(materialise(collect(pf))))
   expect_equal(collect(pf), df)
-  expect_false(any_shared(as.data.frame(pf)))
-  expect_false(any_shared(head(pf)))
-  expect_false(any_shared(pull(pf, l)))
-  expect_false(any_shared(pull(pf, d)))
-  expect_false(any_shared(collect(group_by(pf, g))))
+  expect_false(any_shared(materialise(as.data.frame(pf))))
+  expect_false(any_shared(materialise(head(pf))))
+  expect_false(any_shared(materialise(pull(pf, l))))
+  expect_false(any_shared(materialise(pull(pf, d))))
+  expect_false(any_shared(materialise(collect(group_by(pf, g)))))
 
   wrapped <- pf %>% mutate(w = lapply(l, list))
   expect_true(any_shared(wrapped$shards))
-  expect_false(any_shared(collect(wrapped)))
+  expect_false(any_shared(materialise(collect(wrapped))))
 
   joined <- partition(tibble(g = 1:8), cl) %>%
     left_join(df, by = "g", copy = TRUE)
   expect_true(any_shared(joined$shards))
-  expect_false(any_shared(collect(joined)))
+  expect_false(any_shared(materialise(collect(joined))))
   expect_equal(collect(joined), df)
+})
+
+test_that("a worker result's list element first resolves after its inputs are dropped", {
+  cl <- new_cluster(1)
+  probe <- new_cluster(1)
+  lookup <- list(as.numeric(1:100))
+  cluster_assign(cl, lookup = lookup)
+  pf <- partition(tibble(g = 1), cl, n_shards = 1) %>%
+    mutate(l = lookup[g])
+  cluster_rm(cl, "lookup")
+  rm(lookup)
+  gc()
+
+  expect_equal(
+    cluster_map(probe, pf$shards, function(shard) sum(shard$l[[1]])),
+    list(5050)
+  )
+})
+
+test_that("re-sharing a worker-produced view keeps a fresh consumer readable", {
+  cl <- new_cluster(1)
+  probe <- new_cluster(1)
+  shards <- cluster_map(cl, 1, function(i) {
+    tibble::tibble(x = 1, l = list(mori::share(as.numeric(1:100))))
+  })
+  pf <- party_df(cl, shards)
+  rm(shards)
+  invisible(cluster_map(cl, 1, function(i) gc()))
+  gc()
+
+  expect_equal(
+    cluster_map(probe, pf$shards, function(shard) sum(shard$l[[1]])),
+    list(5050)
+  )
 })
 
 test_that("list elements outlive the shared object they came from", {
@@ -228,6 +263,48 @@ test_that("list elements outlive the shared object they came from", {
   pf <- partition(keys, cl) %>% mutate(l = lookup[g])
   cluster_rm(cl, "lookup")
   expect_readable(pf)
+})
+
+test_that("party_df keeps raw shared shards readable when re-sharing them", {
+  cl <- new_cluster(1)
+  probe <- new_cluster(1)
+  cluster_assign(cl, big = 1:100)
+  on.exit(cluster_rm(cl, "big"))
+
+  shards <- cluster_map(cl, 1:2, function(i) {
+    tibble(x = i, l = list(big))
+  })
+  pf <- party_df(cl, shards)
+  rm(shards)
+  cluster_rm(cl, "big")
+  gc()
+
+  expect_equal(
+    cluster_map(probe, pf$shards, function(shard) length(shard$l[[1]])),
+    list(100L, 100L)
+  )
+})
+
+test_that("partition keeps collected shared values alive", {
+  cl <- new_cluster(1)
+  probe <- new_cluster(1)
+  cluster_assign(cl, big = 1:100)
+  on.exit(cluster_rm(cl, "big"))
+
+  pf <- partition(tibble(x = 1), cl, n_shards = 1) %>%
+    mutate(l = list(big))
+  out <- collect(pf)
+  repartitioned <- partition(out, cl, n_shards = 1)
+  rm(pf, out)
+  cluster_rm(cl, "big")
+  gc()
+
+  expect_equal(
+    cluster_map(probe, repartitioned$shards, function(shard) {
+      length(shard$l[[1]])
+    }),
+    list(100L)
+  )
 })
 
 test_that("party_df shares its shards and releases them when unused", {
@@ -385,7 +462,7 @@ test_that("attributes keep registry values alive", {
   )
 })
 
-test_that("collected environments leave shared memory", {
+test_that("materialise() handles collected environments", {
   cl <- new_cluster(1)
   probe <- new_cluster(1)
   cluster_assign(cl, big = runif(100))
@@ -399,7 +476,7 @@ test_that("collected environments leave shared memory", {
         e
       })
     )
-  out <- collect(pf)
+  out <- materialise(collect(pf))
 
   expect_false(mori::is_shared(out$e[[1]]$big))
   rm(pf)

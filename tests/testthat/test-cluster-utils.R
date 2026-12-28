@@ -78,6 +78,80 @@ test_that("cluster_assign snapshots environments", {
   expect_equal(cluster_map(cl, 1, f), list(1))
 })
 
+test_that("cluster_assign snapshots shared results", {
+  source <- new_cluster(1)
+  probe <- new_cluster(1)
+  cluster_assign(source, big = 1:100)
+  on.exit(cluster_rm(source, "big"))
+
+  shared <- cluster_map(source, 1, function(i) big)[[1]]
+  cluster_assign(probe, copy = shared)
+  rm(shared)
+  cluster_rm(source, "big")
+  gc()
+
+  expect_equal(
+    cluster_map(probe, 1, function(i) length(copy)),
+    list(100L)
+  )
+})
+
+test_that("cluster_assign snapshots worker-produced attributes", {
+  source <- new_cluster(1)
+  probe <- new_cluster(1)
+  value <- cluster_map(source, 1, function(i) {
+    structure(1, value = mori::share(as.numeric(1:100)))
+  })[[1]]
+  cluster_assign(probe, copy = value)
+  rm(value)
+  invisible(cluster_map(source, 1, function(i) gc()))
+  gc()
+
+  expect_equal(
+    cluster_map(probe, 1, function(i) sum(attr(copy, "value"))),
+    list(5050)
+  )
+})
+
+test_that("cluster_assign snapshots worker-produced environments", {
+  source <- new_cluster(1)
+  probe <- new_cluster(1)
+  value <- cluster_map(source, 1, function(i) {
+    e <- new.env()
+    e$value <- mori::share(as.numeric(1:100))
+    e
+  })[[1]]
+  cluster_assign(probe, copy = value)
+  rm(value)
+  invisible(cluster_map(source, 1, function(i) gc()))
+  gc()
+
+  expect_equal(
+    cluster_map(probe, 1, function(i) sum(copy$value)),
+    list(5050)
+  )
+})
+
+test_that("cluster_assign snapshots worker-produced closures", {
+  source <- new_cluster(1)
+  probe <- new_cluster(1)
+  value <- cluster_map(source, 1, function(i) {
+    x <- mori::share(as.numeric(1:100))
+    function() x
+  })[[1]]
+  # Source references would otherwise trigger the environment guard
+  attributes(value) <- NULL
+  cluster_assign(probe, copy = value)
+  rm(value)
+  invisible(cluster_map(source, 1, function(i) gc()))
+  gc()
+
+  expect_equal(
+    cluster_map(probe, 1, function(i) sum(copy())),
+    list(5050)
+  )
+})
+
 test_that("cluster_assign snapshots closure environments", {
   cl <- default_cluster()
   f <- local({
