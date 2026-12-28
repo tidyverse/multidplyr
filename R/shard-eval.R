@@ -1,38 +1,18 @@
 # Worker-side functions -----------------------------------------------------
 #
-# worker_try(), shard_slice(), shard_cast(), shard_keys(), shard_append(),
+# worker_eval(), shard_slice(), shard_cast(), shard_keys(), shard_append(),
 # shard_eval(), shard_eval_dual(), and cluster_map_eval() are evaluated on
 # mizu workers, so their environments are reset to `globalenv()` in
 # `.onLoad()`: a closure enclosed by the multidplyr namespace would make
 # every worker load the namespace (or warn under `load_all()`), and misses
 # mizu's compact closure codec. They may only use `::`-qualified calls; no
 # multidplyr installation is needed on the workers.
-#
-# worker_try() returns errors as values, giving up mizu's fail-fast: mizu's
-# own error transport truncates a condition to the result slot, which loses
-# the parent chain. The call is cut to its head because shard_eval() inlines
-# the shard into it.
 
-worker_try <- function(.x, .fn, .packages, ...) {
-  tryCatch(
-    {
-      for (pkg in .packages) {
-        suppressPackageStartupMessages(library(pkg, character.only = TRUE))
-      }
-      list(value = .fn(.x, ...))
-    },
-    error = function(cnd) {
-      compact <- function(cnd) {
-        cnd$call <- if (rlang::is_call_simple(cnd$call)) cnd$call[1]
-        cnd$trace <- NULL
-        if (inherits(cnd$parent, "condition")) {
-          cnd$parent <- compact(cnd$parent)
-        }
-        cnd
-      }
-      structure(list(error = compact(cnd)), class = "multidplyr_worker_error")
-    }
-  )
+worker_eval <- function(.x, .fn, .packages, ...) {
+  for (pkg in .packages) {
+    suppressPackageStartupMessages(library(pkg, character.only = TRUE))
+  }
+  .fn(.x, ...)
 }
 
 shard_slice <- function(i, data, rows) {
@@ -73,8 +53,15 @@ shard_eval <- function(
     df <- dplyr::group_by(df, !!!rlang::syms(groups), .drop = drop)
   }
   out <- rlang::with_bindings(
-    rlang::eval_bare(rlang::call2(verb, df, !!!quos, !!!args, .ns = "dplyr")),
+    rlang::eval_bare(rlang::call2(
+      verb,
+      quote(..multidplyr_shard..),
+      !!!quos,
+      !!!args,
+      .ns = "dplyr"
+    )),
     !!!bindings,
+    ..multidplyr_shard.. = df,
     .env = globalenv()
   )
   data <- dplyr::ungroup(out)
@@ -304,7 +291,7 @@ pool_map <- function(cluster, .x, .f, ...) {
   mizu::mizu_map(
     pool,
     .x = .x,
-    .f = worker_try,
+    .f = worker_eval,
     .fn = .f,
     .packages = cluster_packages(cluster),
     ...
@@ -319,7 +306,7 @@ collect_sliced <- function(map) {
 }
 
 collect_map <- function(map, hint = NULL) {
-  res <- tryCatch(
+  tryCatch(
     mizu::mizu_collect(map),
     error = function(e) {
       if (inherits(e, "mizu_error_worker_died")) {
@@ -330,19 +317,12 @@ collect_map <- function(map, hint = NULL) {
       }
       idx <- e$mizu_map_index
       if (is.null(idx)) {
-        cli::cli_abort("Remote computation failed.", parent = e)
+        cli::cli_abort(c("Remote computation failed.", i = hint), parent = e)
       }
-      cli::cli_abort("Remote computation failed in shard {idx}.", parent = e)
+      cli::cli_abort(
+        c("Remote computation failed in shard {idx}.", i = hint),
+        parent = e
+      )
     }
   )
-
-  failed <- vapply(res, inherits, logical(1), "multidplyr_worker_error")
-  if (any(failed)) {
-    idx <- which(failed)[[1]]
-    cli::cli_abort(
-      c("Remote computation failed in shard {idx}.", i = hint),
-      parent = res[[idx]]$error
-    )
-  }
-  lapply(res, `[[`, "value")
 }

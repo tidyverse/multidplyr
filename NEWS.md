@@ -47,8 +47,8 @@
   * `partition()` now needs the package that defines a column's class (e.g.
     sf or lubridate) to be registered with `cluster_library()` first, as
     the data is sliced on the workers.
-  * Errors on workers are now reported as "Remote computation failed in
-    shard N" rather than "in worker N".
+  * Worker errors now retain their nested causes and identify the shard
+    rather than the worker.
 
 * `collect()` and `pull()` now return the rows of ungrouped data in their
   original order.

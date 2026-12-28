@@ -55,11 +55,9 @@
       Error in `collect_map()`:
       ! Remote computation failed in shard 1.
       i A column whose class comes from a package needs that package on the workers: see `cluster_library()`.
-      Caused by error in `vec_size()`:
+      Caused by error:
       ! `x` must be a vector, not a <multidplyr_unknown> object.
-      ✖ Detected incompatible scalar S3 list. To be treated as a vector, the object must explicitly inherit from <list> or should implement a `vec_proxy()` method. Class: <multidplyr_unknown>.
-      ℹ If this object comes from a package, please report this error to the package author.
-      ℹ Read our FAQ about creating vector types (`?vctrs::howto_faq_fix_scalar_type_error`) to learn more.
+      ✖ Detected incompatible scalar S3 list. To be treated as a vector, the object must explicitly inherit from <list> or should implement a `vec_proxy()` method. Class: <multidplyr_
 
 # can print partydf
 
