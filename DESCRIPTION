@@ -17,8 +17,8 @@ Imports:
     cli,
     dplyr (>= 1.0.0),
     magrittr,
-    mizu (>= 0.1.1),
-    mori (>= 0.3.0),
+    mizu (>= 0.1.1.9000),
+    mori (>= 0.3.0.9000),
     rlang (>= 1.0.6),
     tibble,
     tidyselect,
@@ -33,6 +33,9 @@ Suggests:
     testthat (>= 3.0.2),
     vroom,
     withr
+Remotes:
+    r-lib/mori,
+    shikokuchuo/mizu
 VignetteBuilder: 
     knitr
 Config/Needs/website: tidyverse/tidytemplate

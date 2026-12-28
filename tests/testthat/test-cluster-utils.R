@@ -93,6 +93,23 @@ test_that("cluster_assign snapshots closure environments", {
   expect_equal(cluster_map(cl, 1, g), list(1))
 })
 
+test_that("values assigned together keep a shared environment", {
+  cl <- default_cluster()
+  counter <- local({
+    n <- 0
+    list(inc = function() n <<- n + 1, get = function() n)
+  })
+  cluster_assign(cl, inc = counter$inc, get = counter$get)
+  on.exit(cluster_rm(cl, c("inc", "get")))
+
+  f <- function(i) {
+    inc()
+    get()
+  }
+  environment(f) <- globalenv()
+  expect_equal(cluster_map(cl, 1, f), list(1))
+})
+
 test_that("cluster_assign preserves lazy binding errors", {
   cl <- default_cluster()
   e <- new.env()

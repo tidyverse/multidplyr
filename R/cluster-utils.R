@@ -37,13 +37,7 @@ cluster_assign <- function(.cluster, ...) {
   values <- list2(...)
   stopifnot(is_named(values))
 
-  values <- lapply(values, function(value) {
-    if (is.environment(value) || is.function(value)) {
-      value <- unshare(value)
-    }
-    mori::share(value)
-  })
-  .cluster$env$bindings[names(values)] <- values
+  .cluster$env$bindings[names(values)] <- mori::share(values)
   invisible(.cluster)
 }
 
