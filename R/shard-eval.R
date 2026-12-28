@@ -284,30 +284,13 @@ pool_map <- function(cluster, .x, .f, ...) {
     ))
   }
 
-  # Quosures captured under `load_all()`/testthat chain to the multidplyr
-  # namespace, which makes R_Serialize warn "may not be available when loading"
-  # at stage time. Real users' quosures chain to the global environment and
-  # never trigger it.
-  withCallingHandlers(
-    mizu::mizu_map(
-      pool,
-      .x = .x,
-      .f = worker_try,
-      .fn = .f,
-      .packages = cluster_packages(cluster),
-      ...
-    ),
-    warning = function(w) {
-      if (
-        grepl(
-          "may not be available when loading",
-          conditionMessage(w),
-          fixed = TRUE
-        )
-      ) {
-        invokeRestart("muffleWarning")
-      }
-    }
+  mizu::mizu_map(
+    pool,
+    .x = .x,
+    .f = worker_try,
+    .fn = .f,
+    .packages = cluster_packages(cluster),
+    ...
   )
 }
 
