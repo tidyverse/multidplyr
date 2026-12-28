@@ -147,12 +147,13 @@ shard_call <- function(.data, .verb, dots, ...) {
   )
   res <- collect_map(map)
   shards <- Map(shard_restore, res, .data$shards)
+  meta <- result_meta(res)
   new_party_df(
     cl,
     shards,
-    groups = res[[1]]$groups,
-    rowwise = res[[1]]$rowwise,
-    drop = res[[1]]$drop,
+    groups = meta$groups,
+    rowwise = meta$rowwise,
+    drop = meta$drop,
     # Without inherited owners only the returned columns can refer by name
     owners = result_owners(
       if (length(.data$owners)) shards else lapply(res, `[[`, "data"),
@@ -163,12 +164,18 @@ shard_call <- function(.data, .verb, dots, ...) {
   )
 }
 
+# c() copies out of shared memory: a view kept here ends up in collect()ed
+# results, which then serialise as a reference to its region
+result_meta <- function(res) {
+  lapply(res[[1]][c("groups", "rowwise", "drop")], c)
+}
+
 shard_restore <- function(res, shard) {
   fresh <- is.na(res$carried)
   cols <- vector("list", length(fresh))
   cols[fresh] <- unclass(res$data)
   cols[!fresh] <- unclass(shard)[res$carried[!fresh]]
-  # c() copies the names out of shared memory: a view errors on in-place edits
+  # c() copies the names out of shared memory, as in result_meta()
   attrib <- attributes(res$data)
   attrib$names <- c(res$names)
   attrib$row.names <- .row_names_info(res$data, 0L)
@@ -209,12 +216,13 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
   )
   res <- collect_map(map)
   shards <- lapply(res, `[[`, "data")
+  meta <- result_meta(res)
   new_party_df(
     cl,
     shards,
-    groups = res[[1]]$groups,
-    rowwise = res[[1]]$rowwise,
-    drop = res[[1]]$drop,
+    groups = meta$groups,
+    rowwise = meta$rowwise,
+    drop = meta$drop,
     owners = result_owners(
       shards,
       .x$owners,
@@ -250,16 +258,30 @@ needs_materialise <- function(x) {
   if (any(vapply(attributes(x), needs_materialise, logical(1)))) {
     return(TRUE)
   }
-  is.list(x) && any(vapply(x, needs_materialise, logical(1)))
+  # unclass(): as.list() of a POSIXlt or a vctrs record returns the same class
+  is.list(x) && any(vapply(unclass(x), needs_materialise, logical(1)))
 }
 
 # mori unlinks a region when the object share() returned is collected, even
 # while list elements read back from the workers still refer to it by name
 shared_owners <- function(...) {
-  owners <- Filter(mori::is_shared, c(list(), ...))
-  names(owners) <- vapply(owners, mori::shared_name, character(1))
-  owners[!duplicated(names(owners))]
+  owners <- c(list(), ...)
+  # A shard from shard_restore() is a plain list: its carried columns hold
+  # the region, and a later verb can return a reference to one of them
+  restored <- vapply(owners, is_restored, logical(1))
+  owners <- c(
+    owners[!restored],
+    unlist(lapply(owners[restored], unclass), recursive = FALSE)
+  )
+  # No name: not shared, or shared and since modified in place. One view
+  # holds its whole region, whose name is the part before the index path
+  names(owners) <- sub("\\[.*$", "", vapply(owners, owner_name, character(1)))
+  owners[!is.na(names(owners)) & !duplicated(names(owners))]
 }
+
+is_restored <- function(x) is.data.frame(x) && !mori::is_shared(x)
+
+owner_name <- function(x) mori::shared_name(x) %||% NA_character_
 
 # Shards can retain by-name references in lists, attributes, and shared columns
 result_owners <- function(shards, ...) {

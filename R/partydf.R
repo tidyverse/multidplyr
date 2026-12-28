@@ -347,9 +347,11 @@ unshare_attributes <- function(x, seen) {
   out
 }
 
-unshare_lazy_binding <- function(name, x, seen) {
+# A binding that cannot be read (a missing argument, a promise that errors)
+# keeps the copy env_clone() made; a promise restarted after an error warns
+unshare_binding <- function(name, x, seen) {
   result <- tryCatch(
-    list(value = get(name, x, inherits = FALSE)),
+    list(value = suppressWarnings(get(name, x, inherits = FALSE))),
     error = function(e) list(error = e)
   )
   if (!is.null(result$error)) {
@@ -414,11 +416,7 @@ unshare_env <- function(x, seen) {
       binding <- unshare_impl(activeBindingFunction(name, x), seen)
       makeActiveBinding(name, binding, out)
     } else {
-      result <- if (rlang::env_binding_are_lazy(x, name)) {
-        unshare_lazy_binding(name, x, seen)
-      } else {
-        list(value = unshare_impl(get(name, x, inherits = FALSE), seen))
-      }
+      result <- unshare_binding(name, x, seen)
       if (is.null(result$error)) {
         assign(name, result$value, out)
       }

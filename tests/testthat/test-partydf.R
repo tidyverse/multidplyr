@@ -286,6 +286,12 @@ test_that("list elements outlive the shared object they came from", {
   expect_readable(party_df(cl, list(df)) %>% filter(g > 1))
   expect_readable(party_df(cl, list(keys)) %>% summarise(l = list(g)))
 
+  # The shard that carried the column is gone by the time it is read
+  carried <- function() party_df(cl, list(df)) %>% mutate(y = 1)
+  expect_readable(carried() %>% filter(g > 1))
+  expect_readable(carried() %>% summarise(l = list(g)))
+  expect_readable(carried() %>% left_join(keys, by = "g", copy = TRUE))
+
   cluster_assign(cl, lookup = df$l)
   pf <- partition(keys, cl) %>% mutate(l = lookup[g])
   cluster_rm(cl, "lookup")
@@ -346,6 +352,14 @@ test_that("party_df shares its shards and releases them when unused", {
   expect_length(filter(pf, x > 1)$owners, 0)
   expect_length(summarise(pf, l = list(x))$owners, 2)
   expect_length(select(summarise(pf, l = list(x), n = dplyr::n()), n)$owners, 0)
+})
+
+test_that("a shared object modified in place is not an owner", {
+  kept <- mori::share(c(1, 2, 3))
+  edited <- mori::share(c(1, 2, 3))
+  edited[1] <- 0
+
+  expect_named(shared_owners(list(edited, kept)), mori::shared_name(kept))
 })
 
 test_that("partition loads registered packages before slicing", {
@@ -414,6 +428,24 @@ test_that("factor, Date and POSIXct columns round-trip", {
   pf <- partition(df, cl)
   expect_equal(collect(pf), df)
   expect_equal(collect(pf %>% mutate(y = x + 1)), df %>% mutate(y = x + 1))
+})
+
+test_that("POSIXlt and record columns can be partitioned", {
+  cl <- default_cluster()
+  lt <- as.POSIXlt(as.POSIXct("2020-01-01", tz = "UTC") + 0:3 * 3600)
+  df <- tibble(g = 1:4, lt = lt, r = vctrs::new_rcrd(list(a = 1:4, b = 4:1)))
+  local <- dplyr::bind_rows(df[1:2, ], df[3:4, ])
+
+  expect_equal(collect(partition(df, cl, n_shards = 2)), local)
+
+  pf <- party_df(cl, list(df[1:2, ], df[3:4, ]))
+  expect_equal(collect(pf), local)
+  expect_equal(pull(pf, lt), local$lt)
+  expect_equal(pull(mutate(pf, h = lt$hour), h), 0:3)
+  expect_equal(
+    collect(left_join(pf, df[c("g", "lt")], by = "g", copy = TRUE))$lt.y,
+    local$lt
+  )
 })
 
 test_that("character-keyed grouped pipeline matches local", {

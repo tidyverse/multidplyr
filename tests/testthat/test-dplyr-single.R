@@ -30,6 +30,26 @@ test_that("large results keep plain names and row names", {
   expect_identical(attr(shard, "row.names"), 1:10000)
 })
 
+test_that("large grouped results collect without shared-memory references", {
+  skip_on_cran()
+  cl <- default_cluster()
+  df <- tibble(g = rep(1:2, each = 5e3), x = runif(1e4))
+  pf <- partition(group_by(df, g), cl, n_shards = 1)
+  plain <- function(x, value) {
+    identical(serialize(x, NULL), serialize(value, NULL))
+  }
+  drop <- function(x) attr(dplyr::group_data(collect(x)), ".drop")
+
+  out <- pf %>% mutate(y = x + 1)
+  expect_true(plain(group_vars(out), "g"))
+  expect_true(plain(drop(out), TRUE))
+  expect_true(plain(drop(head(out)), TRUE))
+
+  joined <- pf %>% left_join(tibble(g = 1:2, z = 1:2), by = "g", copy = TRUE)
+  expect_true(plain(group_vars(joined), "g"))
+  expect_true(plain(drop(joined), TRUE))
+})
+
 test_that("columns a verb leaves untouched are not sent back", {
   cl <- default_cluster()
   df <- tibble(g = rep(c("a", "b", "c"), 4), x = 1:12, y = x * 2)

@@ -44,6 +44,26 @@ test_that("registered values can't shadow functions the engine uses", {
   expect_equal(cluster_map(cl, 1:2, function(i) i + 1L), list(2L, 3L))
 })
 
+test_that("cluster_assign accepts POSIXlt, record and version values", {
+  cl <- default_cluster()
+  values <- list(
+    lt = as.POSIXlt(as.POSIXct("2020-01-01", tz = "UTC") + 0:3 * 3600),
+    r = vctrs::new_rcrd(list(a = 1:4, b = 4:1)),
+    v = package_version("1.2.3")
+  )
+  cluster_assign(cl, !!!values)
+  on.exit(cluster_rm(cl, names(values)))
+
+  expect_equal(
+    cluster_map(cl, 1, function(i) list(lt = lt, r = r, v = v)),
+    list(values)
+  )
+  expect_equal(
+    cluster_map(cl, 1, function(i) format(lt[2])),
+    list(format(values$lt[2]))
+  )
+})
+
 test_that("cluster_rm removes values again", {
   cl <- default_cluster()
   cluster_assign(cl, a = 1)
@@ -194,4 +214,25 @@ test_that("cluster_assign preserves lazy binding errors", {
   f <- function(i) tryCatch(e$x, error = conditionMessage)
   environment(f) <- globalenv()
   expect_equal(cluster_map(cl, 1, f), list("boom"))
+})
+
+test_that("cluster_assign keeps missing arguments in closure environments", {
+  cl <- default_cluster()
+  adder <- function(a, b) function(x) x + a
+  cluster_assign(cl, add = adder(1))
+  on.exit(cluster_rm(cl, "add"))
+
+  f <- function(i) add(i)
+  environment(f) <- globalenv()
+  expect_equal(cluster_map(cl, 1, f), list(2))
+})
+
+test_that("cluster_assign does not warn when it reads a failed promise again", {
+  cl <- default_cluster()
+  e <- new.env()
+  delayedAssign("x", stop("boom"), assign.env = e)
+  on.exit(cluster_rm(cl, "e"))
+
+  cluster_assign(cl, e = e)
+  expect_no_warning(cluster_assign(cl, e = e))
 })
