@@ -293,7 +293,22 @@ shards_ptype <- function(shards) {
 }
 
 bind_shards <- function(x) {
-  regroup(dplyr::bind_rows(x$shards), x)
+  regroup(dplyr::bind_rows(lapply(x$shards, read_strings)), x)
+}
+
+# Binding a string view materialises it in place, and every later verb then
+# copies it to the workers; a slice reads the strings off the shared pages
+read_strings <- function(x) {
+  if (is.data.frame(x)) {
+    out <- unclass(x)
+    out[] <- lapply(out, read_strings)
+    oldClass(out) <- oldClass(x)
+    out
+  } else if (is.character(x)) {
+    vctrs::vec_slice(x, seq_len(vctrs::vec_size(x)))
+  } else {
+    x
+  }
 }
 
 #' Materialise shared-memory results
@@ -457,7 +472,7 @@ print.multidplyr_party_df <- function(x, ..., n = NULL, width = NULL) {
 
 #' @export
 as.data.frame.multidplyr_party_df <- function(x, row.names, optional, ...) {
-  as.data.frame(dplyr::bind_rows(x$shards))
+  as.data.frame(dplyr::bind_rows(lapply(x$shards, read_strings)))
 }
 
 #' @importFrom dplyr collect
@@ -470,7 +485,8 @@ collect.multidplyr_party_df <- function(x, ...) {
 #' @export
 pull.multidplyr_party_df <- function(.data, var = -1, ...) {
   var <- tidyselect::vars_pull(tbl_vars(.data), {{ var }})
-  vctrs::vec_c(!!!lapply(.data$shards, `[[`, var))
+  cols <- lapply(.data$shards, function(shard) read_strings(shard[[var]]))
+  vctrs::vec_c(!!!cols)
 }
 
 #' @importFrom dplyr ungroup

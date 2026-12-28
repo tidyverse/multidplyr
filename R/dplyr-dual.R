@@ -181,7 +181,7 @@ union_all_routed <- function(x, y_shards, ptype) {
   key_shard <- rep(seq_len(n), vapply(x_keys, nrow, integer(1)))
   x_keys <- vctrs::vec_rbind(!!!x_keys, .ptype = key_ptype)
 
-  y_keys <- lapply(y_shards, function(shard) shard[x$groups])
+  y_keys <- lapply(y_shards, function(shard) read_strings(shard[x$groups]))
   y_keys <- vctrs::vec_rbind(!!!y_keys, .ptype = key_ptype)
   target <- key_shard[vctrs::vec_match(y_keys, x_keys)]
 

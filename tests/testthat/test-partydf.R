@@ -145,6 +145,33 @@ test_that("head slices shards before binding", {
   expect_equal(head(pf, -200), head(df, -200))
 })
 
+test_that("collecting leaves the string views of shards unmaterialised", {
+  cl <- default_cluster()
+  df <- tibble(
+    g = rep(c("a", "b"), each = 5e3),
+    s = sprintf("%05d", 1:1e4),
+    d = tibble(k = s)
+  )
+  # A view serialises as a reference until it is materialised, after which
+  # every later verb copies it to the workers
+  is_view <- function(x) length(serialize(x, NULL)) < 1e3
+  views <- function(pf) {
+    shard <- pf$shards[[1]]
+    c(is_view(shard$g), is_view(shard$s), is_view(shard$d$k))
+  }
+
+  pf <- partition(group_by(df, g), cl, n_shards = 1)
+  expect_true(all(views(pf)))
+
+  expect_equal(collect(pf), group_by(df, g))
+  expect_equal(pull(pf, s), df$s)
+  expect_equal(pull(pf, d), df$d)
+  expect_equal(as.data.frame(pf), as.data.frame(df))
+  few <- partition(group_by(df[1:10, ], g), cl, n_shards = 1)
+  expect_equal(nrow(union_all(few, pf)), 10010)
+  expect_true(all(views(pf)))
+})
+
 test_that("head and print keep the columns when every shard is empty", {
   cl <- default_cluster()
   df <- tibble(g = c("a", "b", "a"), x = 1:3)
