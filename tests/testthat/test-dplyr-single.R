@@ -20,6 +20,16 @@ test_that("verbs pass through to shards", {
   )
 })
 
+test_that("large results keep plain names and row names", {
+  cl <- default_cluster()
+  pf <- partition(tibble(x = runif(1e4)), cl, n_shards = 1)
+  shard <- (pf %>% mutate(y = x + 1))$shards[[1]]
+  # A result this size returns in shared memory, where a view serialises as
+  # a reference instead of its values
+  expect_identical(serialize(names(shard), NULL), serialize(c("x", "y"), NULL))
+  expect_identical(attr(shard, "row.names"), 1:10000)
+})
+
 test_that("columns a verb leaves untouched are not sent back", {
   cl <- default_cluster()
   df <- tibble(g = rep(c("a", "b", "c"), 4), x = 1:12, y = x * 2)

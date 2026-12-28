@@ -162,8 +162,7 @@ shard_restore <- function(res, shard) {
   cols <- vector("list", length(fresh))
   cols[fresh] <- unclass(res$data)
   cols[!fresh] <- unclass(shard)[res$carried[!fresh]]
-  # c() copies the names out of shared memory: a view as the names attribute
-  # makes mizu serialise every later result of the shard
+  # c() copies the names out of shared memory: a view errors on in-place edits
   attrib <- attributes(res$data)
   attrib$names <- c(res$names)
   attrib$row.names <- .row_names_info(res$data, 0L)
