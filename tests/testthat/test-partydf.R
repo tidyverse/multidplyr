@@ -315,7 +315,7 @@ test_that("party_df shares its shards and releases them when unused", {
   expect_true(all(vapply(pf$shards, mori::is_shared, logical(1))))
   expect_equal(collect(mutate(pf, y = x * 2L)), mutate(df, y = x * 2L))
 
-  expect_length(mutate(pf, y = x * 2L)$owners, 2)
+  expect_length(mutate(pf, y = x * 2L)$owners, 0)
   expect_length(filter(pf, x > 1)$owners, 0)
   expect_length(summarise(pf, l = list(x))$owners, 2)
   expect_length(select(summarise(pf, l = list(x), n = dplyr::n()), n)$owners, 0)
@@ -486,6 +486,24 @@ test_that("materialise() handles collected environments", {
     cluster_map(probe, list(out$e[[1]]), function(e) length(e$big)),
     list(100)
   )
+})
+
+test_that("materialise() copies shared values inlined in calls", {
+  big <- mori::share(runif(100))
+  inlined <- function(x) mori::is_shared(x[[2]])
+  bare <- call("sum", big)
+  quo <- rlang::quo(sum(!!big))
+  env <- new.env()
+  env$call <- bare
+  expect_true(inlined(bare))
+
+  expect_false(inlined(materialise(bare)))
+  expect_false(inlined(rlang::quo_get_expr(materialise(quo))))
+  expect_false(inlined(materialise(env)$call))
+  expect_false(inlined(materialise(list(bare))[[1]]))
+  expect_equal(eval(materialise(bare)), sum(big))
+  expect_identical(materialise(quote(f(x, 1))), quote(f(x, 1)))
+  expect_identical(materialise(as.name("x")), as.name("x"))
 })
 
 test_that("dropping a party_df leaves the pool healthy", {

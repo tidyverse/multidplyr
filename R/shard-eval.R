@@ -9,7 +9,7 @@
 # multidplyr installation is needed on the workers.
 
 worker_eval <- function(.x, .fn, .packages, ...) {
-  for (pkg in .packages) {
+  for (pkg in .packages[!sprintf("package:%s", .packages) %in% search()]) {
     suppressPackageStartupMessages(library(pkg, character.only = TRUE))
   }
   .fn(.x, ...)
@@ -153,7 +153,13 @@ shard_call <- function(.data, .verb, dots, ...) {
     groups = res[[1]]$groups,
     rowwise = res[[1]]$rowwise,
     drop = res[[1]]$drop,
-    owners = result_owners(shards, .data$owners, .data$shards, bindings)
+    # Without inherited owners only the returned columns can refer by name
+    owners = result_owners(
+      if (length(.data$owners)) shards else lapply(res, `[[`, "data"),
+      .data$owners,
+      .data$shards,
+      bindings
+    )
   )
 }
 

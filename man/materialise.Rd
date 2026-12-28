@@ -25,7 +25,7 @@ Serialising a shared-memory view records its shared-memory reference rather
 than a portable snapshot of its contents. Use \code{materialise()} to create a
 private copy that you can save with \code{\link[base:saveRDS]{base::saveRDS()}} for later use or send
 to another machine. It recursively materialises shared values in vectors,
-lists, attributes, environments, and closures.
+lists, calls, attributes, environments, and closures.
 
 \code{materialise()} is safe to call unconditionally: there is no need to test
 whether \code{x} or any of its components are shared.

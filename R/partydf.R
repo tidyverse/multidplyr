@@ -85,11 +85,9 @@ shard_bins <- function(data, n_shards) {
   if (!dplyr::is_grouped_df(data)) {
     # Contiguous ranges preserve row order on collect()
     n_bins <- min(n, n_shards)
-    if (n_bins == 1L) {
-      return(list(seq_len(n)))
-    }
-    bins <- cut(seq_len(n), breaks = n_bins, labels = FALSE)
-    return(unname(split(seq_len(n), bins)))
+    sizes <- n %/% n_bins + (seq_len(n_bins) <= n %% n_bins)
+    ends <- cumsum(sizes)
+    return(Map(seq.int, ends - sizes + 1L, ends))
   }
 
   # Assign each group to the shard with fewest rows so far
@@ -310,7 +308,7 @@ bind_shards <- function(x) {
 #' than a portable snapshot of its contents. Use `materialise()` to create a
 #' private copy that you can save with [base::saveRDS()] for later use or send
 #' to another machine. It recursively materialises shared values in vectors,
-#' lists, attributes, environments, and closures.
+#' lists, calls, attributes, environments, and closures.
 #'
 #' `materialise()` is safe to call unconditionally: there is no need to test
 #' whether `x` or any of its components are shared.
@@ -363,22 +361,14 @@ unshare_impl <- function(x, seen) {
     attributes(out) <- unshare_attributes(x, seen)
     return(out)
   }
-  if (is.data.frame(x)) {
+  if (is.list(x)) {
     out <- unclass(x)
     out[] <- lapply(out, unshare_impl, seen = seen)
-    oldClass(out) <- oldClass(x)
-    attributes(out) <- unshare_attributes(x, seen)
-    return(out)
-  }
-  if (is.list(x)) {
-    out <- unclass(duplicate(x))
-    out[] <- lapply(out, unshare_impl, seen = seen)
-    oldClass(out) <- oldClass(x)
     attributes(out) <- unshare_attributes(x, seen)
     return(out)
   }
 
-  out <- if (mori::is_shared(x)) duplicate(x) else x
+  out <- if (mori::is_shared(x) || is.language(x)) duplicate(x) else x
   attributes(out) <- unshare_attributes(x, seen)
   out
 }
