@@ -19,10 +19,8 @@
 #' cluster_map(cl, 1:4, function(x) x^2)
 #'
 #' # Read one file per shard, then bind into a party_df
-#' \dontrun{
-#' shards <- cluster_map(cl, files, vroom::vroom)
-#' df <- party_df(cl, shards)
-#' }
+#' # shards <- cluster_map(cl, files, vroom::vroom)
+#' # df <- party_df(cl, shards)
 cluster_map <- function(cluster, .x, .f, ...) {
   stopifnot(is_cluster(cluster))
   map <- pool_map(

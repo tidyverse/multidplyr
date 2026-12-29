@@ -34,8 +34,6 @@ you need a private, portable copy.
 }
 \examples{
 # Read one file per shard on the workers, then bind them into a party_df
-\dontrun{
-shards <- cluster_map(cl, files, vroom::vroom)
-df <- party_df(cl, shards)
-}
+# shards <- cluster_map(cl, files, vroom::vroom)
+# df <- party_df(cl, shards)
 }

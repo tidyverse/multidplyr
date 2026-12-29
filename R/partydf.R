@@ -135,10 +135,8 @@ greedy_bins <- function(counts, bin_rows) {
 #' @export
 #' @examples
 #' # Read one file per shard on the workers, then bind them into a party_df
-#' \dontrun{
-#' shards <- cluster_map(cl, files, vroom::vroom)
-#' df <- party_df(cl, shards)
-#' }
+#' # shards <- cluster_map(cl, files, vroom::vroom)
+#' # df <- party_df(cl, shards)
 party_df <- function(cluster, shards, groups = character()) {
   stopifnot(is_cluster(cluster))
   if (!is.list(shards) || length(shards) == 0L) {
@@ -365,8 +363,9 @@ unshare_binding <- function(name, x, seen) {
 }
 
 unshare_impl <- function(x, seen) {
-  if (is.null(x)) {
-    return(NULL)
+  # The empty symbol (an element of formals() or alist()) can't be bound
+  if (is.null(x) || is.symbol(x)) {
+    return(x)
   }
   if (is.environment(x)) {
     return(unshare_env(x, seen))
@@ -382,6 +381,9 @@ unshare_impl <- function(x, seen) {
   if (is.list(x)) {
     out <- unclass(x)
     out[] <- lapply(out, unshare_impl, seen = seen)
+    if (is.pairlist(x)) {
+      out <- as.pairlist(out)
+    }
     attributes(out) <- unshare_attributes(x, seen)
     return(out)
   }

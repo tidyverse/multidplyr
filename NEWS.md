@@ -46,7 +46,8 @@
 
 * `collect()` on ungrouped data now returns a data frame of the same
   class as the one you partitioned, rather than always a tibble, and keeps
-  rowwise data rowwise. `as.data.frame()` always returns a bare data frame.
+  rowwise data rowwise, including the result of `do()` with named
+  arguments. `as.data.frame()` always returns a bare data frame.
 
 * Results are no longer guaranteed to be copied out of shared memory. Use
   the new `materialise()` when a private, portable copy is required.

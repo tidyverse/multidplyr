@@ -582,6 +582,17 @@ test_that("materialise() copies shared values inlined in calls", {
   expect_identical(materialise(as.name("x")), as.name("x"))
 })
 
+test_that("materialise() keeps empty symbols", {
+  args <- formals(function(x, y = 1) NULL)
+  expect_identical(materialise(args), args)
+  expect_identical(materialise(list(alist(a = ))), list(alist(a = )))
+
+  big <- mori::share(runif(100))
+  out <- materialise(list(alist(a = ), big = big))
+  expect_identical(out[[1]], alist(a = ))
+  expect_false(mori::is_shared(out$big))
+})
+
 test_that("dropping a party_df leaves the pool healthy", {
   cl <- default_cluster()
 
