@@ -87,7 +87,7 @@ shard_bins <- function(data, n_shards) {
   n_bins <- min(length(counts), n_shards)
 
   group_bin <- greedy_bins(counts, numeric(n_bins))
-  unname(split(seq_along(group_id), group_bin[group_id]))
+  vctrs::vec_locate_sorted_groups(group_bin[group_id])$loc
 }
 
 greedy_bins <- function(counts, bin_rows) {
@@ -327,9 +327,7 @@ materialise <- function(x) {
 }
 
 unshare_attributes <- function(x, seen) {
-  out <- attributes(x)
-  out[] <- lapply(out, unshare_impl, seen = seen)
-  out
+  lapply(attributes(x), unshare_impl, seen = seen)
 }
 
 # A binding that cannot be read (a missing argument, a promise that errors)
@@ -374,7 +372,7 @@ unshare_impl <- function(x, seen) {
     return(out)
   }
 
-  out <- if (mori::is_shared(x) || is.language(x)) duplicate(x) else x
+  out <- if (is_shared(x) || is.language(x)) duplicate(x) else x
   attributes(out) <- unshare_attributes(x, seen)
   out
 }

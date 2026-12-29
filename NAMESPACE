@@ -74,6 +74,18 @@ importFrom(dplyr,
   union_all
 )
 importFrom(magrittr,"%>%")
+importFrom(mizu,
+  mizu_collect,
+  mizu_launcher,
+  mizu_map,
+  mizu_pool,
+  mizu_pool_info
+)
+importFrom(mori,
+  is_shared,
+  share,
+  shared_name
+)
 importFrom(tibble,
   tbl_sum,
   tibble

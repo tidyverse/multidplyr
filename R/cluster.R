@@ -22,9 +22,9 @@ new_cluster <- function(n) {
   env$packages <- character()
 
   pool <- withCallingHandlers(
-    mizu::mizu_pool(
+    mizu_pool(
       n_workers = n,
-      launcher = mizu::mizu_launcher(stdout = FALSE, stderr = FALSE)
+      launcher = mizu_launcher(stdout = FALSE, stderr = FALSE)
     ),
     error = function(e) {
       cli::cli_abort("Can't create a cluster of {n} worker{?s}.", parent = e)

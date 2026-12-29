@@ -194,14 +194,13 @@ union_all_routed <- function(x, y_shards, ptype) {
   todo <- which(tabulate(target, n) > 0L | !matches_ptype(shards, ptype))
   if (length(todo)) {
     y_rows <- vapply(y_shards, nrow, integer(1))
-    y_shard <- rep(factor(seq_along(y_shards)), y_rows)
     map <- pool_map(
       cl,
       .x = todo,
       .f = shard_append,
       xs = shards,
       ys = y_shards,
-      targets = unname(split(target, y_shard)),
+      targets = vctrs::vec_chop(target, sizes = y_rows),
       ptype = ptype,
       own = shard_own
     )

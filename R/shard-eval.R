@@ -130,11 +130,9 @@ shard_eval_dual <- function(
 }
 
 cluster_map_eval <- function(x, f, args, bindings) {
-  rlang::with_bindings(
-    rlang::exec(f, x, !!!args),
-    !!!bindings,
-    .env = globalenv()
-  )
+  old <- rlang::env_bind(globalenv(), !!!bindings)
+  on.exit(rlang::env_bind(globalenv(), !!!old))
+  rlang::exec(f, x, !!!args)
 }
 
 # Host-side engine ----------------------------------------------------------
@@ -258,11 +256,11 @@ share_snapshot <- function(x) {
   if (needs_materialise(x)) {
     x <- materialise(x)
   }
-  mori::share(x)
+  share(x)
 }
 
 needs_materialise <- function(x) {
-  if (mori::is_shared(x) || is.environment(x) || is.function(x)) {
+  if (is_shared(x) || is.environment(x) || is.function(x)) {
     return(TRUE)
   }
   for (attrib in attributes(x)) {
@@ -291,9 +289,9 @@ shared_owners <- function(...) {
   owners[!is.na(names(owners)) & !duplicated(names(owners))]
 }
 
-is_restored <- function(x) is.data.frame(x) && !mori::is_shared(x)
+is_restored <- function(x) is.data.frame(x) && !is_shared(x)
 
-owner_name <- function(x) mori::shared_name(x) %||% NA_character_
+owner_name <- function(x) shared_name(x) %||% NA_character_
 
 result_owners <- function(shards, ...) {
   if (any(vapply(shards, may_refer, logical(1)))) shared_owners(...) else list()
@@ -308,15 +306,15 @@ may_refer <- function(x) {
       return(TRUE)
     }
   }
-  if (is.data.frame(x)) {
-    any(vapply(x, may_refer, logical(1)))
+  if (is.list(x)) {
+    !is.data.frame(x) || any(vapply(x, may_refer, logical(1)))
   } else {
-    is.list(x) || mori::is_shared(x)
+    is_shared(x)
   }
 }
 
 workers_alive <- function(pool) {
-  mizu::mizu_pool_info(pool)$workers %in% c("live", "claiming")
+  mizu_pool_info(pool)$workers %in% c("live", "claiming")
 }
 
 pool_map <- function(cluster, .x, .f, ...) {
@@ -328,7 +326,7 @@ pool_map <- function(cluster, .x, .f, ...) {
     ))
   }
 
-  mizu::mizu_map(
+  mizu_map(
     pool,
     .x = .x,
     .f = worker_eval,
@@ -347,7 +345,7 @@ collect_sliced <- function(map) {
 
 collect_map <- function(map, hint = NULL) {
   tryCatch(
-    mizu::mizu_collect(map),
+    mizu_collect(map),
     error = function(e) {
       if (inherits(e, "mizu_error_worker_died")) {
         cli::cli_abort("Worker died while computing shards.", parent = e)

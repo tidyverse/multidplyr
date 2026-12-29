@@ -22,7 +22,7 @@ Imports:
     rlang (>= 1.0.6),
     tibble,
     tidyselect,
-    vctrs (>= 0.3.6)
+    vctrs (>= 0.6.0)
 Suggests:
     covr,
     knitr,
