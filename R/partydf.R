@@ -62,7 +62,8 @@ partition <- function(data, cluster, n_shards = NULL) {
     .x = seq_along(rows),
     .f = shard_slice,
     data = shared,
-    rows = rows
+    rows = rows,
+    own = shard_own
   )
   shards <- collect_sliced(map)
 

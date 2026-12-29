@@ -195,8 +195,8 @@ test_that("materialise() copies results out of shared memory", {
   }
   df <- tibble(
     g = 1:8,
-    l = lapply(1:8, function(i) c(i, 0.5)),
-    d = tibble(m = as.list(letters[1:8]))
+    l = lapply(1:8, function(i) c(i, numeric(1000))),
+    d = tibble(m = lapply(letters[1:8], rep, 1000))
   )
   pf <- partition(df, cl, n_shards = 2)
   expect_true(any_shared(pf$shards))
@@ -255,6 +255,22 @@ test_that("re-sharing a worker-produced view keeps a fresh consumer readable", {
   )
 })
 
+test_that("workers copy lists of small elements and share large ones", {
+  cl <- default_cluster()
+  shared <- function(pf) {
+    unlist(lapply(pf$shards, function(shard) {
+      vapply(shard$l, mori::is_shared, logical(1))
+    }))
+  }
+  small <- tibble(g = 1:4, l = lapply(1:4, seq_len))
+  large <- tibble(g = 1:4, l = lapply(1:4 * 5000, seq_len))
+
+  expect_false(any(shared(partition(small, cl))))
+  expect_false(any(shared(party_df(cl, list(small)) %>% filter(g > 1))))
+  expect_true(all(shared(partition(large, cl))))
+  expect_true(all(shared(party_df(cl, list(large)) %>% filter(g > 1))))
+})
+
 test_that("list elements outlive the shared object they came from", {
   cl <- default_cluster()
   other <- new_cluster(1)
@@ -268,7 +284,8 @@ test_that("list elements outlive the shared object they came from", {
       lengths(pull(pf, l))
     )
   }
-  df <- tibble(g = 1:4, l = lapply(1:4, seq_len))
+  # Small elements are copied by the workers and never refer to a region
+  df <- tibble(g = 1:4, l = lapply(1:4 * 5000, seq_len))
   keys <- tibble(g = 1:4)
 
   expect_readable(partition(df, cl))

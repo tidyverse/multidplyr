@@ -1,8 +1,8 @@
 # Worker-side functions -----------------------------------------------------
 #
-# worker_eval(), shard_slice(), shard_cast(), shard_keys(), shard_append(),
-# shard_eval(), shard_eval_dual(), and cluster_map_eval() are evaluated on
-# mizu workers, so their environments are reset to `globalenv()` in
+# worker_eval(), shard_own(), shard_slice(), shard_cast(), shard_keys(),
+# shard_append(), shard_eval(), shard_eval_dual(), and cluster_map_eval() are
+# evaluated on mizu workers, so their environments are reset to `globalenv()` in
 # `.onLoad()`: a closure enclosed by the multidplyr namespace would make
 # every worker load the namespace (or warn under `load_all()`), and misses
 # mizu's compact closure codec. They may only use `::`-qualified calls; no
@@ -15,23 +15,38 @@ worker_eval <- function(.x, .fn, .packages, ...) {
   .fn(.x, ...)
 }
 
-shard_slice <- function(i, data, rows) {
-  vctrs::vec_slice(data, rows[[i]])
+# Each element read from a shared list is a view with its own finalizer: sending
+# many small ones back costs far more than a copy, mostly in worker gc
+shard_own <- function(data) {
+  cols <- unclass(data)
+  cols[] <- lapply(cols, function(col) {
+    if (is.list(col) && utils::object.size(col) <= 4096 * length(col)) {
+      rlang::duplicate(col)
+    } else {
+      col
+    }
+  })
+  oldClass(cols) <- oldClass(data)
+  cols
 }
 
-shard_cast <- function(shard, ptype) {
-  vctrs::vec_rbind(shard, .ptype = ptype)
+shard_slice <- function(i, data, rows, own) {
+  own(vctrs::vec_slice(data, rows[[i]]))
+}
+
+shard_cast <- function(shard, ptype, own) {
+  own(vctrs::vec_rbind(shard, .ptype = ptype))
 }
 
 shard_keys <- function(shard, ptype) {
   vctrs::vec_unique(vctrs::vec_cast(shard[names(ptype)], ptype))
 }
 
-shard_append <- function(i, xs, ys, targets, ptype) {
+shard_append <- function(i, xs, ys, targets, ptype, own) {
   pieces <- lapply(seq_along(ys), function(j) {
     vctrs::vec_slice(ys[[j]], which(targets[[j]] == i))
   })
-  vctrs::vec_rbind(xs[[i]], !!!pieces, .ptype = ptype)
+  own(vctrs::vec_rbind(xs[[i]], !!!pieces, .ptype = ptype))
 }
 
 shard_eval <- function(
@@ -43,7 +58,8 @@ shard_eval <- function(
   verb,
   quos,
   args,
-  bindings
+  bindings,
+  own
 ) {
   shard <- shards[[i]]
   df <- shard
@@ -79,7 +95,7 @@ shard_eval <- function(
   attrib$row.names <- .row_names_info(data, 0L)
   attributes(fresh) <- attrib
   list(
-    data = fresh,
+    data = own(fresh),
     names = names(data),
     carried = carried,
     groups = dplyr::group_vars(out),
@@ -97,7 +113,8 @@ shard_eval_dual <- function(
   drop,
   verb,
   args,
-  bindings
+  bindings,
+  own
 ) {
   x <- xs[[i]]
   if (rowwise) {
@@ -112,7 +129,7 @@ shard_eval_dual <- function(
     .env = globalenv()
   )
   list(
-    data = dplyr::ungroup(out),
+    data = own(dplyr::ungroup(out)),
     groups = dplyr::group_vars(out),
     rowwise = inherits(out, "rowwise_df"),
     drop = dplyr::group_by_drop_default(out)
@@ -143,7 +160,8 @@ shard_call <- function(.data, .verb, dots, ...) {
     verb = .verb,
     quos = dots,
     args = list(...),
-    bindings = bindings
+    bindings = bindings,
+    own = shard_own
   )
   res <- collect_map(map)
   shards <- Map(shard_restore, res, .data$shards)
@@ -212,7 +230,8 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
     drop = .x$drop,
     verb = .verb,
     args = list(...),
-    bindings = bindings
+    bindings = bindings,
+    own = shard_own
   )
   res <- collect_map(map)
   shards <- lapply(res, `[[`, "data")

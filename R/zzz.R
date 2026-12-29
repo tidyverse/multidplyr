@@ -8,6 +8,7 @@
   ns <- asNamespace(pkgname)
   for (fn in c(
     "worker_eval",
+    "shard_own",
     "shard_slice",
     "shard_cast",
     "shard_keys",

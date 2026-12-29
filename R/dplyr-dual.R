@@ -162,7 +162,8 @@ union_all_appended <- function(x, y_shards, ptype) {
       x$cluster,
       .x = shards[cast],
       .f = shard_cast,
-      ptype = ptype
+      ptype = ptype,
+      own = shard_own
     )
     shards[cast] <- collect_sliced(map)
   }
@@ -204,7 +205,8 @@ union_all_routed <- function(x, y_shards, ptype) {
       xs = shards,
       ys = y_shards,
       targets = unname(split(target, y_shard)),
-      ptype = ptype
+      ptype = ptype,
+      own = shard_own
     )
     shards[todo] <- collect_sliced(map)
   }
