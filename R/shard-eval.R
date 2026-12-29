@@ -1,12 +1,7 @@
 # Worker-side functions -----------------------------------------------------
 #
-# worker_eval(), shard_own(), shard_slice(), shard_cast(), shard_keys(),
-# shard_append(), shard_eval(), shard_eval_dual(), and cluster_map_eval() are
-# evaluated on mizu workers, so their environments are reset to `globalenv()` in
-# `.onLoad()`: a closure enclosed by the multidplyr namespace would make
-# every worker load the namespace (or warn under `load_all()`), and misses
-# mizu's compact closure codec. They may only use `::`-qualified calls; no
-# multidplyr installation is needed on the workers.
+# `.onLoad()` sets their environment to `globalenv()`: they may only use
+# `::`-qualified calls, and each new one must be added there
 
 worker_eval <- function(.x, .fn, .packages, ...) {
   for (pkg in .packages[!sprintf("package:%s", .packages) %in% search()]) {
@@ -81,8 +76,6 @@ shard_eval <- function(
     .env = globalenv()
   )
   data <- dplyr::ungroup(out)
-  # Columns the verb passed through untouched are not sent back:
-  # shard_restore() takes them from the host's own copy of the shard
   carried <- match(
     vapply(data, rlang::obj_address, character(1)),
     vapply(shard, rlang::obj_address, character(1))
@@ -213,8 +206,6 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
     }
     ys <- .y$shards
   } else {
-    # A mori-shared local data frame from auto_copy(): every worker maps the
-    # same region
     ys <- .y
   }
 
@@ -253,8 +244,8 @@ shard_call_dual <- function(.verb, .x, .y, ...) {
 }
 
 host_call_dual <- function(.verb, .x, .y, ...) {
-  x <- bind_shards(.x)
-  y <- if (is_party_df(.y)) bind_shards(.y) else .y
+  x <- collect(.x)
+  y <- if (is_party_df(.y)) collect(.y) else .y
   out <- rlang::eval_bare(rlang::call2(.verb, x, y, ..., .ns = "dplyr"))
 
   result <- partition(out, .x$cluster, n_shards = length(.x$shards))
@@ -274,8 +265,10 @@ needs_materialise <- function(x) {
   if (mori::is_shared(x) || is.environment(x) || is.function(x)) {
     return(TRUE)
   }
-  if (any(vapply(attributes(x), needs_materialise, logical(1)))) {
-    return(TRUE)
+  for (attrib in attributes(x)) {
+    if (needs_materialise(attrib)) {
+      return(TRUE)
+    }
   }
   # unclass(): as.list() of a POSIXlt or a vctrs record returns the same class
   is.list(x) && any(vapply(unclass(x), needs_materialise, logical(1)))
@@ -302,7 +295,6 @@ is_restored <- function(x) is.data.frame(x) && !mori::is_shared(x)
 
 owner_name <- function(x) mori::shared_name(x) %||% NA_character_
 
-# Shards can retain by-name references in lists, attributes, and shared columns
 result_owners <- function(shards, ...) {
   if (any(vapply(shards, may_refer, logical(1)))) shared_owners(...) else list()
 }
@@ -311,8 +303,10 @@ may_refer <- function(x) {
   if (is.environment(x) || is.function(x)) {
     return(TRUE)
   }
-  if (any(vapply(attributes(x), may_refer, logical(1)))) {
-    return(TRUE)
+  for (attrib in attributes(x)) {
+    if (may_refer(attrib)) {
+      return(TRUE)
+    }
   }
   if (is.data.frame(x)) {
     any(vapply(x, may_refer, logical(1)))

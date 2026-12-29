@@ -31,8 +31,7 @@ Suggests:
     nycflights13,
     rmarkdown,
     testthat (>= 3.0.2),
-    vroom,
-    withr
+    vroom
 Remotes:
     r-lib/mori,
     shikokuchuo/mizu

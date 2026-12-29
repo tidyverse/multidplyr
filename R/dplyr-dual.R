@@ -7,8 +7,6 @@ same_src.multidplyr_party_df <- function(x, y) {
 #' @importFrom dplyr auto_copy
 #' @export
 auto_copy.multidplyr_party_df <- function(x, y, copy = FALSE, ...) {
-  # Only reached when `y` is not a same-cluster party_df and `copy = TRUE`
-  # (dplyr's auto_copy() front-end checks both first)
   if (is_party_df(y)) {
     y <- collect(y)
   }
@@ -18,7 +16,6 @@ auto_copy.multidplyr_party_df <- function(x, y, copy = FALSE, ...) {
       call = caller_env()
     )
   }
-  # One shared region: every worker maps the same pages
   share_snapshot(y)
 }
 

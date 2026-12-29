@@ -15,14 +15,7 @@
 #' cluster <- new_cluster(2)
 #' cluster
 new_cluster <- function(n) {
-  if (
-    !is_scalar_integerish(n, finite = TRUE) ||
-      n < 1 ||
-      n > .Machine$integer.max
-  ) {
-    cli::cli_abort("{.arg n} must be a positive whole number.")
-  }
-  n <- as.integer(n)
+  n <- as_count(n)
 
   env <- new.env(parent = emptyenv())
   env$bindings <- list()

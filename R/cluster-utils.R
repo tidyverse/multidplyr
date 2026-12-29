@@ -56,10 +56,7 @@ cluster_rm <- function(cluster, names) {
   stopifnot(is_cluster(cluster))
   stopifnot(is.character(names))
 
-  cluster$env$bindings <- cluster$env$bindings[setdiff(
-    names(cluster$env$bindings),
-    names
-  )]
+  cluster$env$bindings[names] <- NULL
   invisible(cluster)
 }
 

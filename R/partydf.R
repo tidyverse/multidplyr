@@ -40,22 +40,13 @@ partition <- function(data, cluster, n_shards = NULL) {
   if (is.null(n_shards)) {
     n_shards <- max(1L, min(nrow(data), 4L * length(cluster)))
   } else {
-    if (
-      !is_scalar_integerish(n_shards, finite = TRUE) ||
-        n_shards < 1 ||
-        n_shards > .Machine$integer.max
-    ) {
-      cli::cli_abort("{.arg n_shards} must be a positive whole number.")
-    }
-    n_shards <- as.integer(n_shards)
+    n_shards <- as_count(n_shards)
   }
 
   rows <- shard_bins(data, n_shards)
   groups <- dplyr::group_vars(data)
   rowwise <- inherits(data, "rowwise_df")
 
-  # Share once, then slice in parallel on the workers. `shared` must stay
-  # alive in this frame until the workers have mapped it.
   shared <- share_snapshot(dplyr::ungroup(data))
   map <- pool_map(
     cluster,
@@ -76,7 +67,6 @@ partition <- function(data, cluster, n_shards = NULL) {
   )
 }
 
-# Row-index assignment only: a list of integer vectors, one per shard
 shard_bins <- function(data, n_shards) {
   n <- nrow(data)
   if (n == 0L) {
@@ -160,11 +150,7 @@ party_df <- function(cluster, shards, groups = character()) {
       "All elements of {.arg shards} must have the same group variables."
     )
   }
-  shard_groups <- if (length(shard_groups) == 1L) {
-    shard_groups[[1]]
-  } else {
-    character()
-  }
+  shard_groups <- shard_groups[[1]]
   groups <- groups %||% character()
   if (!is.character(groups) || anyDuplicated(groups) > 0L) {
     cli::cli_abort(
@@ -292,7 +278,7 @@ shards_ptype <- function(shards) {
 }
 
 bind_shards <- function(x) {
-  regroup(dplyr::bind_rows(lapply(x$shards, read_strings)), x)
+  dplyr::bind_rows(lapply(x$shards, read_strings))
 }
 
 # Binding a string view materialises it in place, and every later verb then
@@ -473,13 +459,13 @@ print.multidplyr_party_df <- function(x, ..., n = NULL, width = NULL) {
 
 #' @export
 as.data.frame.multidplyr_party_df <- function(x, row.names, optional, ...) {
-  as.data.frame(dplyr::bind_rows(lapply(x$shards, read_strings)))
+  as.data.frame(bind_shards(x))
 }
 
 #' @importFrom dplyr collect
 #' @export
 collect.multidplyr_party_df <- function(x, ...) {
-  bind_shards(x)
+  regroup(bind_shards(x), x)
 }
 
 #' @importFrom dplyr pull

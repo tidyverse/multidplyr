@@ -1,10 +1,7 @@
 # nocov start
 .onLoad <- function(libname, pkgname) {
-  # Worker-side functions must not carry the multidplyr namespace: workers
-  # don't have the package installed (and under load_all() the namespace
-  # can't be serialised without a warning). Assign into the namespace
-  # explicitly: `environment(fn) <- globalenv()` alone would create a local
-  # copy in .onLoad's frame
+  # Workers need no multidplyr namespace. `environment<-` at load, not at the
+  # definitions, also drops the compiled body mizu's closure codec declines
   ns <- asNamespace(pkgname)
   for (fn in c(
     "worker_eval",

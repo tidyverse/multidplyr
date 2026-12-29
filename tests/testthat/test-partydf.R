@@ -7,7 +7,6 @@ test_that("can partition and re-collect", {
   expect_s3_class(df2, "multidplyr_party_df")
   expect_equal(df2$cluster, cl)
 
-  # contiguous shards preserve row order
   expect_equal(collect(df2), df1)
   expect_equal(pull(df2, x), df1$x)
 })
