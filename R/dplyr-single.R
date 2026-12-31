@@ -18,7 +18,51 @@ group_by.multidplyr_party_df <- function(
   .add = FALSE,
   .drop = .data$drop
 ) {
-  shard_call(.data, "group_by", enquos(...), .add = .add, .drop = .drop)
+  dots <- enquos(...)
+  vars <- group_by_vars(.data, dots, .add, .drop)
+  if (is.null(vars)) {
+    return(shard_call(.data, "group_by", dots, .add = .add, .drop = .drop))
+  }
+  new_party_df(
+    .data$cluster,
+    .data$shards,
+    vars,
+    drop = .drop,
+    owners = .data$owners
+  )
+}
+
+# Grouping by existing columns changes no data, so it needs no workers. `NULL`
+# means dplyr has to decide: any other call may add columns or raise an error
+group_by_vars <- function(.data, dots, .add, .drop) {
+  if (
+    length(dots) == 0L ||
+      !is_bool(.add) ||
+      !is_bool(.drop) ||
+      any(have_name(dots)) ||
+      any(vapply(dots, quo_is_missing, logical(1))) ||
+      !all(vapply(dots, quo_is_symbol, logical(1)))
+  ) {
+    return(NULL)
+  }
+  vars <- vapply(dots, as_name, character(1), USE.NAMES = FALSE)
+  if (anyDuplicated(vars) > 0L) {
+    return(NULL)
+  }
+  for (shard in .data$shards) {
+    if (!is_plain_tibble(shard) || !all(vars %in% names(shard))) {
+      return(NULL)
+    }
+  }
+  if (.add) union(.data$groups, vars) else vars
+}
+
+# The workers return a plain tibble from any other data frame: one with a
+# subclass, other attributes or named rows has to go to them to become one
+is_plain_tibble <- function(x) {
+  identical(oldClass(x), c("tbl_df", "tbl", "data.frame")) &&
+    length(attributes(x)) == 3L &&
+    !is.character(.row_names_info(x, 0L))
 }
 
 #' @importFrom dplyr mutate

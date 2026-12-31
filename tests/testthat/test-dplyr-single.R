@@ -154,6 +154,53 @@ test_that("grouping options and metadata survive shard evaluation", {
   )
 })
 
+test_that("grouping by existing columns does not use the workers", {
+  cl <- default_cluster()
+  df <- tibble(
+    g = c(1, 1, 2, 2),
+    f = factor(c("a", "a", "b", "b"), levels = c("a", "b", "c")),
+    x = 1:4
+  )
+  pf <- partition(df, cl)
+  local_mocked_bindings(shard_call = function(...) abort("Used the workers."))
+
+  grouped <- group_by(pf, g)
+  expect_identical(grouped$shards, pf$shards)
+  expect_equal(group_vars(grouped), "g")
+  expect_equal(group_vars(group_by(grouped, f)), "f")
+  expect_equal(group_vars(group_by(grouped, f, .add = TRUE)), c("g", "f"))
+  expect_equal(collect(group_by(pf, g, f)), group_by(df, g, f))
+  expect_equal(
+    collect(group_by(pf, f, .drop = FALSE)),
+    group_by(df, f, .drop = FALSE)
+  )
+
+  rowwise <- partition(dplyr::rowwise(df, x), cl)
+  expect_equal(collect(group_by(rowwise, g)), group_by(df, g))
+  expect_equal(
+    collect(group_by(rowwise, g, .add = TRUE)),
+    group_by(dplyr::rowwise(df, x), g, .add = TRUE)
+  )
+})
+
+test_that("any other grouping is left to dplyr on the workers", {
+  cl <- default_cluster()
+  df <- tibble(g = c(1, 1, 2, 2), x = 1:4)
+  pf <- partition(df, cl)
+
+  expect_equal(collect(group_by(pf, big = x > 2)), group_by(df, big = x > 2))
+  expect_equal(collect(group_by(pf, .data$g)), group_by(df, .data$g))
+  expect_equal(collect(group_by(pf, g, , x)), group_by(df, g, , x))
+  expect_equal(collect(group_by(group_by(pf, g))), df)
+  expect_error(group_by(pf, g, g), "must not be duplicated")
+
+  # Only the workers turn these shards into the plain tibbles dplyr returns
+  cars <- partition(mtcars, cl, n_shards = 1)
+  expect_s3_class(collect(ungroup(group_by(cars, cyl))), "tbl_df")
+  tagged <- party_df(cl, list(structure(df, tag = "x")))
+  expect_null(attr(collect(ungroup(group_by(tagged, g))), "tag"))
+})
+
 test_that("grouping drop option survives subsequent verbs", {
   cl <- default_cluster()
   df <- tibble(g = factor("a", levels = c("a", "b")))
