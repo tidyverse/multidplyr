@@ -33,7 +33,7 @@ cluster
 
 (In the examples, you'll also see the use of `default_cluster()`; this is designed specifically for the constraints of R CMD check, so I don't recommend using it in your own code.)
 
-A cluster consists of multiple R processes created by [callr](https://callr.r-lib.org/). When multiple processes are running at the same time, your operating system will take care of spreading the work across multiple cores.
+A cluster consists of multiple R processes in a single [mizu](https://shikokuchuo.net/mizu/) pool. The pool work-steals: shards of a computation are claimed by whichever worker is idle next, so load is balanced dynamically. Data lives in shared memory (via [mori](https://mori.r-lib.org/)), so partitioning copies the data once into shared memory rather than once per worker, and results that can be represented as views over the shared memory come back without copying.
 
 ## Add data
 
@@ -55,7 +55,7 @@ flights1
 
 ### Direct loading
 
-`partition()` is simple to call, but it's relatively expensive because it copies a lot of data between processes. An alternative strategy is for each worker to load the data (from files) it needs directly. 
+`partition()` is simple to call, but the data still has to be copied into shared memory once, and each worker then copies out its slices (which come back as zero-copy views). An alternative strategy that avoids that transfer is for each worker to load the data (from files) it needs directly. 
 
 To show how that might work, I'll first split flights up by month and save as csv files:
 
@@ -68,19 +68,13 @@ flights %>%
   group_walk(~ vroom::vroom_write(.x, sprintf("%s/month-%02i.csv", path, .y$month)))
 ```
 
-Now we find all the files in the directory, and divide them up so that each worker gets (approximately) the same number of pieces:
+Now we find all the files in the directory, read one file per shard on the workers, and bind the shards into a partitioned data frame with `party_df()`:
 
 ```{r}
 files <- dir(path, full.names = TRUE)
-cluster_assign_partition(cluster, files = files)
-```
+shards <- cluster_map(cluster, files, vroom::vroom)
 
-Then we read in the files on each worker and use `party_df()` to create a partitioned dataframe:
-
-```{r}
-cluster_send(cluster, flights2 <- vroom::vroom(files))
-
-flights2 <- party_df(cluster, "flights2")
+flights2 <- party_df(cluster, shards)
 flights2
 ```
 
@@ -110,7 +104,18 @@ system.time(flights3 <- flights2 %>% summarise(mean(dep_delay, na.rm = TRUE)))
 system.time(flights3 %>% collect())
 ```
 
-That's because of the overhead associated with sending the data to each worker and retrieving the results at the end. For basic dplyr verbs, multidplyr is unlikely to give you significant speed ups unless you have 10s or 100s of millions of data points (and in that scenario you should first try [dtplyr](https://dtplyr.tidyverse.org/), which uses [data.table](https://R-datatable.com/)). 
+## Saving and transferring results
+
+Results may contain views over shared memory, including in list columns, attributes, and environments. You can use them like ordinary R objects in the current session. Whether a result is shared or privately allocated is an implementation detail and may change between releases.
+
+Serialising a shared-memory view records its shared-memory reference rather than a portable snapshot of its contents. Such a serialisation is usable only while the region remains available on the same machine. Views can be sent without copying to other processes on the same machine. To save a result for later use or send it to another machine, use `materialise()` to create a private copy. It is safe to call unconditionally; you do not need to check whether the result is shared first.
+
+```{r, eval = FALSE}
+result <- flights3 %>% collect()
+saveRDS(materialise(result), "result.rds")
+```
+
+The timing difference comes from the overhead associated with sending the data to each worker and retrieving the results at the end. For basic dplyr verbs, multidplyr is unlikely to give you significant speed ups unless you have 10s or 100s of millions of data points (and in that scenario you should first try [dtplyr](https://dtplyr.tidyverse.org/), which uses [data.table](https://R-datatable.com/)).
 
 multipldyr might help, however, if you're doing more complex things. Let's see how that plays out when fitting a moderately complex model. We'll start by selecting a subset of flights that have at least 50 occurrences, and we'll compute the day of the year from the date:
 
@@ -155,3 +160,12 @@ system.time({
 ```
 
 The cost of transmitting messages to the nodes is roughly constant, so the longer the task you're parallelising, the closer you'll get to a linear speed up. 
+
+## Migrating from previous versions
+
+This version of multidplyr replaces the per-worker model with a single work-stealing pool. If you used earlier versions, note:
+
+* `cluster_call()`, `cluster_send()`, `cluster_assign_each()`, and `cluster_assign_partition()` are gone: the pool gives no per-worker guarantees. Use `cluster_map()` to evaluate a function over a vector of inputs on the workers (e.g. reading one file per shard), and `party_df(cluster, shards)` to bind the results.
+* `party_df()` no longer takes the name of a variable that exists on every worker; it takes a list of data frames.
+* `cluster_assign()`, `cluster_copy()`, `cluster_library()`, and `cluster_rm()` no longer modify worker environments. They maintain a registry of values and packages that multidplyr makes visible inside every verb evaluation, so you can keep using them exactly as before.
+* Shards are no longer named or explicitly removed: memory is reclaimed by garbage collection, and dropped `party_df`s release their shared memory automatically.
